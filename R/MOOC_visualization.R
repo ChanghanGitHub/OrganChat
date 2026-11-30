@@ -1,15 +1,15 @@
 #' @title Calculate the mean expression level from single-cell metabolite data (for two conditions), for multi-organ OrganChat (MOOC) analysis
 #' @description
 #' If single-cell metabolite data is available, then this function can be applied to calculate the
-#' average metabolite amount in each cell cluster in both conditions. The input must be the normalized amount matrix.
-#' It should be applied to each organ if the data is available for multiple organs.
+#' average metabolite amount (or flux) in each cell cluster in both conditions. The input must be the normalized matrix.
+#' The data of all organs should be given in one call (as lists), so that all organs in both conditions are scaled together.
 #'
 #' @param object an OrganChat object
-#' @param scMeta.data normalized metabolite amount matrix (metabolite-by-cell).
-#' @param organ.name a char contains the organ names to be calculated.
-#' @param idents a char of cluster labels to group the cells.
-#' @param conditions.label a char of condition labels.
-#' @param mean_method it is NULL by default and a weighted mean will be calculated (which is statisticallt more robust against noise).
+#' @param scMeta.data normalized metabolite matrix (metabolite-by-cell) of one organ, or a list of matrices (one per organ).
+#' @param organ.name the organ name of each matrix; it can be NULL if scMeta.data is a list named by the organs.
+#' @param idents the cluster labels of the cells; a list (one per organ) if scMeta.data is a list.
+#' @param conditions.label the condition labels of the cells; a list (one per organ) if scMeta.data is a list.
+#' @param mean_method it is NULL by default and the trimean will be calculated (which is more robust against noise).
 #' If the input is "mean", then the arithmetic mean will be calculated.
 #' @param type for metabolite data, OrganChat accepts two types of measurements, "amount" and "flux". The default type is "amount",
 #' which means the data should be non-negative values. The "flux" data may have both negative (uptake) and positive (release) values.
@@ -30,7 +30,7 @@ MO_cal_scMeta.bugroup <- function(object,
                                   type = "amount",
                                   scale.max = 10){
 
-  object <- CA_cal_scMeta.bugroup(object = object,
+  object <- CA_cal_scMeta.bygroup(object = object,
                                   scMeta.data = scMeta.data,
                                   organ.name = organ.name,
                                   idents = idents,
@@ -51,53 +51,71 @@ MO_cal_scMeta.bugroup <- function(object,
 #' The outputs will be stored in "Object - LSdata/DGdata - organ".
 #'
 #' @param object an OrganChat object
-#' @param DB the corresponding OrganChatDB used in the analysis.
-#' @param mean_method it is NULL by default and a weighted mean will be calculated (which is statisticallt more robust against noise).
+#' @param DB the OrganChatDB used in the analysis, OrganChatDB_mouse (default) or OrganChatDB_human.
+#' @param mean_method it is NULL by default and the trimean will be calculated (which is more robust against noise).
 #' If the input is "mean", then the arithmetic mean will be calculated.
-#' @param scale.max the maximum value used to scale the data, which is 10 by default. No scaling will be performed if the input is NULL.
+#' @param scale.max the maximum value used to scale the LS data, which is 10 by default. No scaling will be performed if the input is NULL.
+#' All organs in both conditions are scaled by the same value (the largest mean expression).
+#' @param scale.DG whether to scale the DG data in the same way as the LS data, FALSE by default.
 #'
 #' @importFrom forcats fct_drop
 #'
 #' @return an OrganChat object
 #' @export
 MO_cal_scRNA.bygroup <- function(object,
-                                 DB = OrganChatDB,
+                                 DB = OrganChat::OrganChatDB_mouse,
                                  mean_method = NULL,
-                                 scale.max = 10){
+                                 scale.max = 10,
+                                 scale.DG = FALSE){
 
   # get the LS names from the DB
   LS.list = unique(DB[[1]]$from)
 
-  # for each condition
-  for (i in 1:2) {
-    for (j in 1:length(object@organs)) {
+  n.organ = length(object@organs)
 
-      organ.select = object@organs[j]
+  # mean expression of organ j in condition i (not scaled)
+  meanExpr.list = list(list(), list())
+  for (i in 1:2) {
+    for (j in 1:n.organ) {
 
       # select the cells for organ j in condition i
       cell.select = names(object@conditions.list[[j]])[ object@conditions.list[[j]] == object@conditions[i] ]
       idents.select = object@idents.list[[j]][cell.select]
-      data.select = object@data.list[[j]][ , cell.select]
+      data.select = object@data.list[[j]][ , cell.select, drop = FALSE]
 
-      # find the cell barcodes of organ1 and organ2
-      celluse <- names(idents.select)
-      # find all the genes that will be used
-      geneuse <- rownames(data.select)
+      meanExpr.list[[i]][[j]] = cal_meanExpr(data = data.select,
+                                             celluse = names(idents.select),
+                                             geneuse = rownames(data.select),
+                                             idents = idents.select,
+                                             mean_method = mean_method)
+    }
+  }
 
-      meanExpr.df = cal_meanExpr(data = data.select,
-                                 celluse = celluse,
-                                 geneuse = geneuse,
-                                 idents = idents.select,
-                                 mean_method = mean_method)
+  # the same scaling value for all organs in both conditions
+  M = NA
+  if(!is.null(scale.max)){
+    M = .oc_rna_denominator(c(meanExpr.list[[1]], meanExpr.list[[2]]))
+  }
 
-      object@DGdata[[i]][[organ.select]] = meanExpr.df
+  for (i in 1:2) {
+    for (j in 1:n.organ) {
 
-      if(!is.null(scale.max)){
-        meanExpr.df = meanExpr.df/max(meanExpr.df)*scale.max
+      organ.select = object@organs[j]
+
+      meanExpr.df = meanExpr.list[[i]][[j]]
+      if(!is.na(M)){
+        meanExpr.df = .oc_scale_table(meanExpr.df, M, scale.max)
+      }
+
+      # DG data
+      if(isTRUE(scale.DG)){
+        object@DGdata[[i]][[organ.select]] = meanExpr.df
+      }else{
+        object@DGdata[[i]][[organ.select]] = meanExpr.list[[i]][[j]]
       }
 
       # find the matched LS (it may be empty)
-      meanExpr.LS = meanExpr.df[rownames(meanExpr.df) %in% LS.list, ]
+      meanExpr.LS = meanExpr.df[rownames(meanExpr.df) %in% LS.list, , drop = FALSE]
 
       if( nrow(meanExpr.LS)>0 ){
 
@@ -124,7 +142,7 @@ MO_cal_scRNA.bygroup <- function(object,
 
 #' @title Merge existing cluster-level metabolite amount/flux data (for two conditions), for multi-organ OrganChat (MOOC) analysis
 #' @description
-#' If the metabolite amount/flux data for both organs are ready, and are not calculated using th cal_scMeta.bygroup function,
+#' If the metabolite amount/flux data for both organs are ready, and are not calculated using the cal_scMeta.bygroup function,
 #' they can still be integrated into the OrganChat object using this function for comparison analysis of two conditions.
 #' This is usually because when single-cell metabolite data is unavailable, then the metabolite flux data can be inferred via METAFlux using OrganChat built-in modules.
 #' Note the metabolites are only considered as the LS, the outputs will be stored in "Object - LSdata - organ".
@@ -135,6 +153,7 @@ MO_cal_scRNA.bygroup <- function(object,
 #' @param type for metabolite data, OrganChat accepts two types of measurements, "amount" and "flux". The default type is "amount",
 #' which means the data should be non-negative values. The "flux" data may have both negative (uptake) and positive (release) values.
 #' @param scale.max the maximum value used to scale the data, which is 10 by default. No scaling will be performed if the input is NULL.
+#' All organs in both conditions are scaled together (see merge_metabolite.bygroup).
 #'
 #' @return an OrganChat object
 #' @export
@@ -154,21 +173,13 @@ MO_merge_metabolite.bygroup <- function(object,
     stop("The input 'type' must be either 'amount' or 'flux'.")
   }
 
-  # scale the data
+  # scale all organs in both conditions together
   if(!is.null(scale.max)){
-    m1 = c()
-    m2 = c()
-    for (i in 1:length(object@organs)) {
-      m1 = c( m1, max(abs(metabolitedata.list.condition1[[i]])) )
-      m2 = c( m2, max(abs(metabolitedata.list.condition2[[i]])) )
-    }
-    m1.max = max( m1 )
-    m2.max = max( m2 )
-
-    for (i in 1:length(object@organs)) {
-      metabolitedata.list.condition1[[i]] = metabolitedata.list.condition1[[i]]/m1.max*scale.max
-      metabolitedata.list.condition2[[i]] = metabolitedata.list.condition2[[i]]/m2.max*scale.max
-    }
+    n.organ = length(object@organs)
+    tabs = .oc_scale_flux(c(metabolitedata.list.condition1, metabolitedata.list.condition2),
+                          scale.max = scale.max, by.direction = (type == "flux"))
+    metabolitedata.list.condition1 = tabs[1:n.organ]
+    metabolitedata.list.condition2 = tabs[n.organ + (1:n.organ)]
   }
 
   for (i in 1:2) { # for condition i
@@ -202,14 +213,14 @@ MO_merge_metabolite.bygroup <- function(object,
 #' Calculate the communication probability, perform bootstrap tests, and filter the LS-T pathways for each organ and condition. Store the results as a list.
 #'
 #' @param object an OrganChat object
-#' @param DB the corresponding OrganChatDB used in the analysis.
+#' @param DB the OrganChatDB used in the analysis, OrganChatDB_mouse (default) or OrganChatDB_human.
 #' @param LS the list of LS used for inferring the pathways, the input is NULL by default, which means all will be used.
 #' @param receptor the list of Receptor used for inferring the pathways, the input is NULL by default, which means all will be used.
-#' @param tf the list of Signaling Effector used for inferring the pathways, the input is NULL by default, which means all will be used.
+#' @param se the list of signaling effectors (SE) used for inferring the pathways, the input is NULL by default, which means all will be used.
 #' @param target  the list of Target used for inferring the pathways, the input is NULL by default, which means all will be used.
 #' @param K half-saturation constant of the Hill function, the default value is 0.5.
 #' @param N Hill coefficient, the default value is 2.
-#' @param R the number of bootstrap testing to perfomr, the default value is 5.
+#' @param R the number of bootstrap and permutation replicates (see cal_netchat_bootstrap), 1000 by default.
 #' @param CI value of confidence interval, CI = 0.95 by default.
 #' @param CA_cutoff_value a vector of 4 cutoff values for LS, R, SE, T, respectively. For each LS-T pathway, each component must have a higher
 #' expression than the cutoff value in at least one condition. The default value is NULL.
@@ -219,27 +230,44 @@ MO_merge_metabolite.bygroup <- function(object,
 #' The default value is NULL.
 #' @param CA_cutoff_CI S-T pathways with a total number of components lying within the confidence interval smaller than this value under at least one condition will be removed.
 #' The default value is 0. The input must be 0,1,2, or 3.
+#' @param CA_cutoff_pval LS-T pathways with an adjusted p-value higher than this cutoff value under both conditions will be removed.
+#' The default value is NULL.
+#' @param seed an integer seed for the bootstrap, NULL by default. With a seed, each organ is resampled in the same way in all the organ pairs
+#' (needed by MOOC_organ_specificity).
+#' @param keep.replicates whether to keep the bootstrap replicates of each organ pair (attribute "ecdf.pvalue" of each element), TRUE by default.
+#' @param tf the former name of 'se', still accepted.
 #'
 #' @importFrom utils combn
 #' @importFrom forcats fct_drop
 #' @importFrom boot boot
 #'
-#' @return a list
+#' @return a list: one element per organ pair (the pathways in both conditions), and the table of the organ pairs as the last element.
 #' @export
 MO_pairwise_analysis <- function(object,
-                                 DB = OrganChatDB,
+                                 DB = OrganChat::OrganChatDB_mouse,
                                  LS = NULL,
                                  receptor = NULL,
-                                 tf = NULL,
+                                 se = NULL,
                                  target = NULL,
                                  K = 0.5,
                                  N = 2,
-                                 R = 5,
+                                 R = 1000,
                                  CI = 0.95,
                                  CA_cutoff_value = NULL, # "&" logic between cutoff conditions
                                  CA_cutoff_chatP = NULL, # "|" logic between cutoff conditions
                                  CA_cutoff_sd = NULL,
-                                 CA_cutoff_CI = 0){
+                                 CA_cutoff_CI = 0,
+                                 CA_cutoff_pval = NULL,
+                                 seed = NULL,
+                                 keep.replicates = TRUE,
+                                 tf = NULL){
+
+  object = .oc_se_compat(object)
+
+  if(!is.null(tf)){
+    if(is.null(se)){ se = tf }
+    message("The argument 'tf' is now called 'se' (signaling effector); please use 'se'.")
+  }
 
   MO.net.list <- list()
 
@@ -271,7 +299,7 @@ MO_pairwise_analysis <- function(object,
                                 DB = DB,
                                 LS = LS,
                                 receptor = receptor,
-                                tf = tf,
+                                se = se,
                                 target = target)
 
     CAOC.object = CA_net_analysis(object = CAOC.object,
@@ -282,9 +310,16 @@ MO_pairwise_analysis <- function(object,
                                   CA_cutoff_value = CA_cutoff_value,
                                   CA_cutoff_chatP = CA_cutoff_chatP,
                                   CA_cutoff_sd = CA_cutoff_sd,
-                                  CA_cutoff_CI = CA_cutoff_CI)
+                                  CA_cutoff_CI = CA_cutoff_CI,
+                                  CA_cutoff_pval = CA_cutoff_pval,
+                                  keep.replicates = keep.replicates,
+                                  seed = seed)
 
     MO.net.list[[i]] = CAOC.object@net
+    # the bootstrap results of this pair (used by MOOC_organ_specificity)
+    if(isTRUE(keep.replicates)){
+      attr(MO.net.list[[i]], "ecdf.pvalue") = CAOC.object@options$ecdf.pvalue.conditions
+    }
   }
 
   MO.net.list[[(n.combn+1)]] = organ.combn
@@ -314,6 +349,8 @@ MO_networkconstruct <- function(object,
                                 MO.net.list,
                                 category = "All",
                                 chatP_cutoff = NULL){
+  object = .oc_se_compat(object)
+  if(!missing(MO.net.list)){ MO.net.list = .oc_se_compat(MO.net.list) }
 
   organ.combn <- MO.net.list[[length(MO.net.list)]]
   n.combn <- ncol(organ.combn)
@@ -527,7 +564,8 @@ MO_networkplot <- function(network.input,
       }
     }
 
-    title = paste0(names(network.input)[i]," - ", style)
+    style.lab <- c(ave.weight = "Ave. Sig. Prob.", total.counts = "Total path", total.chatP = "Total Sig. Prob.")[style]
+    title = paste0(names(network.input)[i]," - ", style.lab)
 
     plot(network,
          edge.width = igraph::E(network)$width*scale.edge.width,

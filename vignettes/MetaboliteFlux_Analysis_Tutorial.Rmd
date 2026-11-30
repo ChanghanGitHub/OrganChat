@@ -19,7 +19,7 @@ Here we use a subset of the mouse collagen-induced arthritis (CIA) data (Lilja, 
 
 Current version of METAFlux is inferring the metabolite flux data based on human genes, thus we used the converted single-cell transcriptomics data of each condition (with human genes). OrganChat follows the default METAFlux analysis workflow, with `n_bootstrap=5` and `medium = human_blood`, to infer the flux score of the metabolites in different cell groups, where a positive/negative score means the metabolite is being released/uptake, respectively.
 
-Main modifications of this OrganChat module (comparing to METAFlux) are: (1) updating METAFlux functions including `generate_boots`, `get_ave_exp`, and `calculate_ave_exp` to be better compatible with Seurat V5; (2) calculating the mean and the standard deviation of the flux scores cross all bootstrap tests and scales the average scores of all releasing and uptaking metabolites for a more robust cluster-level estimation; (3) reformatting the output tables for futher OrganChat analysis.
+Main modifications of this OrganChat module (comparing to METAFlux) are: (1) updating METAFlux functions including `generate_boots`, `get_ave_exp`, and `calculate_ave_exp` to be better compatible with Seurat V5; (2) calculating the mean and the standard deviation of the flux scores across all bootstrap tests for a more robust cluster-level estimation (the average scores are not scaled here: `merge_metabolite.bygroup()` later scales the flux of both organs together, release by the largest release and uptake by the largest uptake, so that the difference between organs is kept); (3) reformatting the output tables for futher OrganChat analysis.
 
 
 ```{r message=FALSE,warning=FALSE}
@@ -34,20 +34,16 @@ library(METAFlux)
 
 # Prepare the input data
 
-Users may set their own paths to the data, OrganChatDB, and outputs.
+Users may set their own paths to the data and outputs.
 ```{r}
 data.path = "~/Documents/OrganChat/Tutorial_data/"     # your path to the data
-DB.path = "~/Documents/OrganChat/Tutorial_data/"                   # your path to the OrganChatDB
 output.dir = "~/Documents/OrganChat/Tutorial_data/"    # your path to the ouput folder
 ```
 
 
-Load the single-cell data and required files
+Load the single-cell data. The two tables needed to convert the METAFlux output come with OrganChat and need no loading: `OrganChatDB_hmdb_dictionary` (OrganChat-provided “metabolite synonymous - HMDB ID” table) and `METAFlux_lookup` (METAFlux-provided table for metabolite-associated chemical reactions); they are also the defaults of `METAFlux_reformat()` and `METAFlux_convert_OrganChat()`.
 ```{r, warning=FALSE}
 Sandra_2023_RNA <- readRDS(paste0(data.path, "Sandra_2023_converted.rds")) # human-converted data
-
-hmdb_dictionary <- read_csv(paste0(DB.path, "hmdb_dictionary_20240129.csv")) # OeganChat-provided “metabolite synonymous - HMDB ID” table
-METAFlux_lookup <- read_csv(paste0(DB.path, "METAFlux_lookup_20240131.csv")) # METAFlux-provided table for metabolite-associated chemical reactions
 ```
 
 Users may further process the data before performing the METAFlux analysis, such as filtering out small clusters, selecting organs of interests. Here, we used three cluster of joint, and picked 50 cells for each cluster of two conditions as an example.
@@ -95,12 +91,12 @@ for (j in 1:length(Data.list)) {
                            cell.types = levels(Data.list[[j]]@meta.data$Type),
                            exclude = "None",
                            METAFlux_lookup = METAFlux_lookup,
-                           scale.byflux = TRUE)
+                           scale.method = "none")   # average flux, not scaled here; both organs are scaled together in merge_metabolite.bygroup()
   
   output = METAFlux_convert_OrganChat(cell.types = levels(Data.list[[j]]$Type),
                                       flux = flux,
                                       METAFlux_lookup = METAFlux_lookup,
-                                      hmdb_dictionary = hmdb_dictionary)
+                                      hmdb_dictionary = OrganChatDB_hmdb_dictionary)
   
   #  write.csv(output , file = paste0(organ.select, "_flux_", names(Data.list[j]), ".csv"), 
   #            row.names = TRUE, col.names = TRUE)

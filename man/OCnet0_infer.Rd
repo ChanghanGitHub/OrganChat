@@ -6,31 +6,34 @@
 \usage{
 OCnet0_infer(
   object,
-  DB = OrganChatDB,
+  DB = OrganChat::OrganChatDB_mouse,
   LS = NULL,
   receptor = NULL,
-  tf = NULL,
+  se = NULL,
   target = NULL,
   single.condition = TRUE,
-  hmdb_dictionary = OrganChatDB_hmdb_dictionary
+  hmdb_dictionary = OrganChat::OrganChatDB_hmdb_dictionary,
+  tf = NULL
 )
 }
 \arguments{
 \item{object}{an OrganChat object}
 
-\item{DB}{the corresponding OrganChatDB used in the analysis.}
+\item{DB}{the OrganChatDB used in the analysis, OrganChatDB_mouse (default) or OrganChatDB_human.}
 
 \item{LS}{the list of LS used for inferring the pathways, the input is NULL by default, which means all will be used}
 
 \item{receptor}{the list of Receptor used for inferring the pathways, the input is NULL by default, which means all will be used}
 
-\item{tf}{the list of Signaling Effector used for inferring the pathways, the input is NULL by default, which means all will be used}
+\item{se}{the list of signaling effectors (SE) used for inferring the pathways, the input is NULL by default, which means all will be used}
 
 \item{target}{the list of Target used for inferring the pathways, the input is NULL by default, which means all will be used}
 
 \item{single.condition}{the input is TRUE by default.}
 
 \item{hmdb_dictionary}{OrganChat-provided database matching "metabolite name" and the HMDB ID.}
+
+\item{tf}{the former name of 'se', still accepted.}
 }
 \value{
 a data frame

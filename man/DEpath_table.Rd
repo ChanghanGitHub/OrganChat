@@ -12,7 +12,8 @@ DEpath_table(
   p_cutoff = NULL,
   sd_cutoff = NULL,
   DI_cutoff = NULL,
-  top = NULL
+  top = NULL,
+  pval_cutoff = NULL
 )
 }
 \arguments{
@@ -30,9 +31,12 @@ The default value is NULL.}
 \item{sd_cutoff}{LS-T pathways with a standard deviation (calculated based on bootstrap results) higher than this cutoff value under at least one condition will be removed.
 The default value is NULL.}
 
-\item{DI_cutoff}{keep the LS-T pathways which the absolute RI value is higher then this cutoff value. The default value is NULL.}
+\item{DI_cutoff}{keep the LS-T pathways which the absolute DI value is higher then this cutoff value. The default value is NULL.}
 
-\item{top}{keep the top pathways based on the positive and negative RI, respectively. The default value is NULL.}
+\item{top}{keep the top pathways based on the positive and negative DI, respectively. The default value is NULL.}
+
+\item{pval_cutoff}{LS-T pathways with an adjusted p-value (ecdf.pval.adj) higher than this cutoff value under both conditions will be removed.
+The default value is NULL. The p-values of both conditions are added to the table as "ecdf.pval_\if{html}{\out{<condition>}}" and "ecdf.pval.adj_\if{html}{\out{<condition>}}".}
 }
 \value{
 an OrganChat object

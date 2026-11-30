@@ -2,38 +2,72 @@
 % Please edit documentation in R/OrganChat_analysis.R
 \name{cal_netchat_bootstrap}
 \alias{cal_netchat_bootstrap}
-\title{Perform the bootstrap test (all LS-T pathways in the object)}
+\title{Bootstrap test of all inferred pathways (eCDF scale, with p-values)}
 \usage{
 cal_netchat_bootstrap(
   object,
-  R = 5,
+  R = 1000,
   sd_cutoff = 0.05,
   p_cutoff = NULL,
   CI_cutoff = 0,
   single.condition = TRUE,
-  CI = 0.95
+  CI = 0.95,
+  pval_cutoff = NULL,
+  K = 0.5,
+  N = 2,
+  null.model = "both.sides",
+  p.adjust.method = "BH",
+  scMeta.list = NULL,
+  use.LSdata = TRUE,
+  seed = NULL,
+  keep.replicates = TRUE,
+  seed.key = "position",
+  verbose = TRUE
 )
 }
 \arguments{
-\item{object}{an OrganChat object}
+\item{object}{an OrganChat object (after filter_OCnet0 and usually cal_netchat_prob).}
 
-\item{R}{the number of bootstrap testing to perfomr, the default value is 5.}
+\item{R}{the number of bootstrap and permutation replicates, 1000 by default.}
 
-\item{sd_cutoff}{LS-T pathways with a standard deviation (calculated based on bootstrap results) higher than this cutoff value will be removed. The default value is 0.05.}
+\item{sd_cutoff}{pathways with a bootstrap sd higher than this value will be removed, 0.05 by default. Inf keeps all the pathways.}
 
-\item{p_cutoff}{LS-T pathways with a communication probability lower than this cutoff value will be removed. The default value is NULL.}
+\item{p_cutoff}{pathways with a communication probability (chatP) lower than this value will be removed. It is NULL (0) by default.}
 
-\item{CI_cutoff}{LS-T pathways with a total number of components lying within the confidence interval smaller than this value will be removed. The default value is 0.
-The input must be 0,1,2, or 3.}
+\item{CI_cutoff}{pathways with bootstrap_CI lower than this value will be removed, should be 0, 1, 2, or 3. It is 0 by default.}
 
 \item{single.condition}{the input is TRUE by default.}
 
-\item{CI}{the value of confidence interval, CI = 0.95 by default.}
+\item{CI}{the confidence level of the bootstrap intervals, 0.95 by default.}
+
+\item{pval_cutoff}{pathways with an adjusted p-value (ecdf.pval.adj) higher than this value will be removed. It is NULL by default.}
+
+\item{K}{half-saturation constant of the Hill function, the default value is 0.5 (the same as in cal_netchat_prob).}
+
+\item{N}{Hill coefficient, the default value is 2 (the same as in cal_netchat_prob).}
+
+\item{null.model}{"both.sides" (default) or "joint", see cal_netchat_ecdf_pvalue.}
+
+\item{p.adjust.method}{the method of p-value adjustment, "BH" by default.}
+
+\item{scMeta.list}{an optional list of single-cell metabolite matrices, named by the organs.}
+
+\item{use.LSdata}{whether to use the cluster-level LS data when an LS has no cell-level data, TRUE by default.}
+
+\item{seed}{an integer seed, NULL by default.}
+
+\item{keep.replicates}{whether to keep the bootstrap and null replicates in object@options$ecdf.pvalue, TRUE by default.}
+
+\item{seed.key}{"position" (default) or "name", see cal_netchat_ecdf_pvalue.}
+
+\item{verbose}{whether to report the progress.}
 }
 \value{
 an OrganChat object
 }
 \description{
-Perform the bootstrap test and calculated the standard deviation for all LS-T pathways stored under "object - net",
-and filter them based on selected cutoff values.
+For each LS-R-SE-T pathway in object@net, the communication probability on the eCDF scale is bootstrapped and
+tested against random cells (cal_netchat_ecdf_pvalue), then the pathways are filtered with the selected cutoffs.
+The columns 'bootstrap_sd' (= chatP.ecdf.sd) and 'bootstrap_CI' (= DG.CI.above, 0-3) are added to each pathway table.
+The table of all tested pathways (before filtering) is stored in object@options$ecdf.pvalue$table.
 }

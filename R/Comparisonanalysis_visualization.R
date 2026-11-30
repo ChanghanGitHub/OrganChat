@@ -14,6 +14,7 @@
 CAOC_DI_barplot <- function(df,
                             n = 5,
                             axis.text.size = 20){
+  df = .oc_se_compat(df)
 
   if(is.null(df)|nrow(df)==0){stop("The input table cannot be empty!")}
   # switch the metabolite ID by its name
@@ -118,6 +119,7 @@ CAOC_chorddiagram <- function(object,
                               title.adj = 0.5,
                               label.cex = 0.75,
                               circle.margin = 0.5){
+  object = .oc_se_compat(object)
 
   OC.list = list()
   net.list = list()
@@ -282,6 +284,7 @@ CAOC_bubbleheatmap <- function(object,
                                size = "ave.weight",
                                color = "total.chatP",
                                ncol = 2){
+  object = .oc_se_compat(object)
 
   # check the input 'dir'
   if( !dir %in% c("forward", "backward", "self_organ1", "self_organ2") | is.null(dir)){
@@ -292,7 +295,7 @@ CAOC_bubbleheatmap <- function(object,
   # check input 'category'
   if( !(category %in% c("All", "hormone_peptide", "cytokines", "hormone_nonpeptide", "metabolite")) == TRUE ){
     message("The input 'category' is invalid, set it to 'All'.")
-    pref = "All"
+    category = "All"
   }
 
   OC.list = list()
@@ -338,7 +341,7 @@ CAOC_bubbleheatmap <- function(object,
     }
 
     indexname <- c("ave.weight", "total.counts", "total.chatP", "ave.sd")
-    legendtitle <- c("Ave. sig. prob.", "Total path", "Total sig. prob.", "Ave. bootstrap sd")
+    legendtitle <- c("Ave. Sig. Prob.", "Total path", "Total Sig. Prob.", "Ave. bootstrap sd")
     size.name <- legendtitle[which(indexname == size)]
     color.name <- legendtitle[which(indexname == color)]
 

@@ -1,0 +1,452 @@
+---
+title: "OrganChat tutorial: single-condition, comparison and multi-organ analysis"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    theme: united
+vignette: >
+  %\VignetteIndexEntry{OrganChat_Workflow_Tutorial}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+params:
+  data.path: "~/Research_2026/OrganChat_Revision/OrganChat_GitHub_202609/Tutorial_data"
+  n.targets: 50
+  R: 1000
+  K: 0.1
+  N: 1
+  seed: 1
+  run.GO: true
+---
+
+```{r setup, include = FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", message = FALSE, warning = FALSE,
+                      fig.width = 7.5, fig.height = 6, fig.align = "center", dpi = 300,
+                      # anti-aliased PNGs: ragg if installed, otherwise the cairo PNG device
+                      dev = if (requireNamespace("ragg", quietly = TRUE)) "ragg_png" else "png",
+                      dev.args = if (requireNamespace("ragg", quietly = TRUE)) list() else list(type = "cairo"))
+```
+
+# Overview
+
+OrganChat infers organ-organ communication (OOC) carried by long-range signals (LS: metabolites, hormones, cytokines) from single-cell data and OrganChatDB. Every inferred pathway is an **LS → receptor (R) → signaling effector (SE) → target (T)** chain from a cell group of one organ (sender) to a cell group of another organ (receiver).
+
+This tutorial runs the three workflows of the current version of OrganChat on the mouse collagen-induced arthritis (CIA) data (Lilja, Sandra et al., *Cell Reports Medicine*, 2023):
+
+| Part | Question | Data used here |
+|---|---|---|
+| **A. Single condition** | Which pathways connect two organs, how strong and how significant are they, and which cell types drive them? | joint ↔ muscle, Sick |
+| **B. Comparison** | How does the communication between two organs change between two conditions? | joint ↔ muscle, Sick vs Healthy |
+| **C. Multi-organ** | How do several organs communicate with each other, and which organ is the main source of a signal? | joint, muscle, spleen, Sick vs Healthy |
+
+Each workflow has the same three steps — **build** the OrganChat object, **infer** the pathways and their statistics, **analyze** the results — and uses these functions:
+
+| Step | Single condition (A) | Comparison (B) | Multi-organ (C) |
+|---|---|---|---|
+| object | `create_OrganChat()` | `create_OrganChat(ComparisonAnalysis = TRUE)` | `create_OrganChat(ComparisonAnalysis = TRUE)` with > 2 organs |
+| metabolites | `merge_metabolite.bygroup()` | `CA_merge_metabolite.bygroup()` | `MO_merge_metabolite.bygroup()` |
+| expression | `cal_scRNA.bygroup()` | `CA_cal_scRNA.bygroup()` | `MO_cal_scRNA.bygroup()` |
+| candidate pathways | `OCnet0_infer()`, `filter_OCnet0()` | `CA_net0_infer()` | inside `MO_pairwise_analysis()` |
+| probability + statistics | `cal_netchat_prob()`, `cal_netchat_bootstrap()` | `CA_net_analysis()`, `DEpath_table()` | `MO_pairwise_analysis()` |
+| network roles | `OC_net_centrality()` | `OC_net_centrality()` (with comparison) | `OC_net_centrality()` on the pairwise list |
+| specificity | `OC_celltype_specificity()` | `CAOC_celltype_specificity()`, `CAOC_organ_specificity()` | `MOOC_organ_specificity()` |
+
+**Statistics of every pathway (`cal_netchat_bootstrap()`).** All expression and metabolite values are put on the eCDF scale (the rank of a value among all values of the organ, between 0 and 1), and the communication probability is recomputed on that scale (`chatP.ecdf`). Two kinds of result come from `R` replicates:
+
+* **significance** — `ecdf.pval`, `ecdf.pval.adj`: a permutation p-value against random cells of the same number from the same organ, required on the sender side and on the receiver side (`null.model = "both.sides"`);
+* **stability** — `chatP.ecdf.sd`, `chatP.ecdf.cv`, the interval `chatP.ecdf.CI.low/high`: how much the score moves when the cells of the two groups are resampled.
+
+The replicates are kept in the object (`keep.replicates = TRUE`), so the network analysis (`OC_net_centrality()`) and the specificity analysis (`OC_celltype_specificity()`, `CAOC_celltype_specificity()`, `CAOC_organ_specificity()`, `MOOC_organ_specificity()`) reuse them: **the bootstrap runs once per analysis** and is never repeated.
+
+**Seed.** `cal_netchat_bootstrap()`, `CA_net_analysis()` and `MO_pairwise_analysis()` take a `seed`. In the comparison and multi-organ workflows a seed also makes every cell group's resamples depend only on its organ and cell-type names, so an organ that appears in several organ pairs is resampled identically in all of them. This is what lets the organ-specific analysis compare sender organs from different organ pairs without resampling; it requires the same `seed` and `R` (and `K`, `N`) for every pair.
+
+# Setup
+
+```{r libraries}
+library(OrganChat)     # also attaches Seurat, readr, forcats and ggalluvial (and Matrix, dplyr, data.table)
+library(ggplot2)
+```
+
+## OrganChatDB, data and targets
+
+OrganChatDB is part of the package: after `library(OrganChat)` these objects are available directly (each is read into memory the first time it is used):
+
+| Object | Content |
+|---|---|
+| `OrganChatDB_mouse` | mouse OrganChatDB: list of the LS-receptor, receptor-SE and SE-target layers; the default `DB` of every function |
+| `OrganChatDB_human` | human OrganChatDB, same format; use `DB = OrganChatDB_human` for human data |
+| `OrganChatDB_hmdb_dictionary` | metabolite name - HMDB ID dictionary (default `hmdb_dictionary`) |
+| `METAFlux_lookup` | METAFlux reaction lookup table (default of the METAFlux functions) |
+
+The CIA data are mouse data, so `DB = OrganChatDB_mouse` below (it is also the default and could be left out).
+
+Set `data.path` to the folder holding the tutorial data (`Tutorial_data` in the repository; the processed data are also on Zenodo, https://doi.org/10.5281/zenodo.19042679).
+
+```{r data}
+data.path <- params$data.path
+K <- params$K; N <- params$N; R <- params$R; seed <- params$seed
+
+sapply(OrganChatDB_mouse, nrow)   # LS-R, R-SE, SE-T interactions
+
+# scRNA-seq data of five organs, Sick (CIA) and Healthy
+Sandra_2023_RNA <- readRDS(file.path(data.path, "Sandra_2023_mouse_filtered.rds"))
+table(Sandra_2023_RNA$organ, Sandra_2023_RNA$condition)
+
+# targets: pro- and anti-inflammatory upstream regulators expressed > 1 in at least one cell type
+targets <- read_csv(file.path(data.path, "targets_highexpression.csv"), show_col_types = FALSE)$targets
+targets <- targets[seq_len(min(params$n.targets, length(targets)))]
+targets
+```
+
+It is best to restrict the analysis to a short list of targets (≤ 50): every LS-R-SE-T chain that ends in a target is enumerated, so the run time grows with the number of targets. This tutorial uses the first `r params$n.targets`.
+
+Metabolite flux (release > 0, uptake < 0) per cell type was estimated beforehand with the METAFlux module (see `MetaboliteFlux_Analysis_Tutorial`); one CSV per organ and condition:
+
+```{r flux}
+read_flux <- function(organ, condition) {
+  x <- as.data.frame(read_csv(file.path(data.path, paste0(organ, "_flux_", condition, ".csv")), show_col_types = FALSE))
+  rownames(x) <- x[, 1]
+  x[, -1]
+}
+```
+
+## Inputs of `create_OrganChat()`
+
+For each organ: the normalized expression matrix (gene × cell), the cell-type label of every cell, and, for comparisons, the condition of every cell (factors named with the cell barcodes).
+
+```{r inputs}
+get_inputs <- function(organs, condition = NULL) {
+  data.list <- list(); idents.list <- list(); conditions.list <- list()
+  for (i in seq_along(organs)) {
+    d <- subset(Sandra_2023_RNA, subset = organ == organs[i])
+    if (!is.null(condition)) d <- subset(d, subset = condition == !!condition)
+    data.list[[i]] <- d@assays$RNA@data
+    Idents(d) <- d@meta.data$Type
+    idents.list[[i]] <- d@active.ident
+    Idents(d) <- d@meta.data$condition
+    conditions.list[[i]] <- d@active.ident
+  }
+  list(data = data.list, idents = idents.list, conditions = conditions.list)
+}
+```
+
+# Part A. Single-condition analysis: joint ↔ muscle (Sick)
+
+## A1. Build the object
+
+The order of `organs` defines the directions: `forward` = organ 1 → organ 2 (joint → muscle), `backward` = muscle → joint, `self_organ1` / `self_organ2` = within joint / within muscle.
+
+```{r A1}
+organs <- c("joint", "muscle")
+inp <- get_inputs(organs, condition = "Sick")
+OC <- create_OrganChat(object = inp$data, organs = organs, idents.list = inp$idents, ComparisonAnalysis = FALSE)
+
+# cluster-level metabolite flux; scale.max puts metabolites and genes on the same 0-10 scale,
+# with one denominator for both organs (flux: release / largest release, uptake / largest uptake)
+OC <- merge_metabolite.bygroup(OC, metabolitedata.list = lapply(organs, read_flux, condition = "Sick"),
+                               type = "flux", scale.max = 10)
+# cluster-level expression (trimean by default; mean_method = "mean" for the arithmetic mean)
+OC <- cal_scRNA.bygroup(OC, DB = OrganChatDB_mouse, mean_method = NULL, scale.max = 10)
+```
+
+## A2. Infer the pathways
+
+`OCnet0_infer()` lists every LS-R-SE-T chain of OrganChatDB whose genes are present in both organs (`LS`, `receptor`, `se`, `target` restrict the search). `filter_OCnet0()` then keeps, for every sender-receiver cell-group pair, the chains whose components are expressed: `cutoff_value = c(LS, R, SE, T)`; for a gene LS the sender level minus the receiver level must reach the first value, for a metabolite the sender must release it (flux > 0) and the receiver take it up.
+
+```{r A2}
+OC <- OCnet0_infer(OC, DB = OrganChatDB_mouse, target = targets)
+nrow(OC@net0)
+OC <- filter_OCnet0(OC, cutoff_value = c(0, 0.2, 0.2, 0.2))
+```
+
+
+## A3. Communication probability, p-values and stability
+
+`cal_netchat_prob()` computes the communication probability `chatP` with the Hill model (`K`: half-saturation constant, `N`: Hill coefficient). `cal_netchat_bootstrap()` adds the eCDF statistics described in the overview; `R` replicates (1,000 recommended; p-values cannot go below `1/(R+1)`).
+
+Filters of `cal_netchat_bootstrap()` (all off below): `pval_cutoff` (adjusted p-value), `sd_cutoff` (bootstrap sd), `p_cutoff` (`chatP`), `CI_cutoff` (number of R/SE/T whose bootstrap interval lies above the organ background).
+
+```{r A3}
+OC <- cal_netchat_prob(OC, K = K, N = N)
+OC <- cal_netchat_bootstrap(OC, R = R, K = K, N = N, sd_cutoff = Inf, pval_cutoff = NULL, seed = seed, verbose = FALSE)
+```
+
+### A3.1. Export LS-R pairs
+Infer LS-R communication and predict the communicatoin probability, the results are saved in object@options$LSR
+```{r}
+OC <- OC_LSR_prob(OC, DB = OrganChatDB_mouse, K = 0.1, N = 1)
+LSR_table <- Export_LSR_table(OC, chatP_cutoff = NULL)
+
+# Use the commends below for two-condition case
+# CAOC <- OC_LSR_prob(CAOC, DB = OrganChatDB_mouse, K = 0.1, N = 1)   
+# tab  <- Export_LSR_table(CAOC, dir = "forward", condition = "Sick")
+```
+
+
+
+All tested pathways with their statistics are in `OC@options$ecdf.pvalue$table`:
+
+```{r A3-table}
+tab <- OC@options$ecdf.pvalue$table
+table(direction = tab$dir, significant = tab$ecdf.pval.adj <= 0.05)
+head(tab[order(tab$ecdf.pval, -tab$chatP.ecdf),
+         c("dir", "Sender.group", "Receiver.group", "LS_name", "Receptor", "SE", "Target",
+           "chatP.ecdf", "ecdf.pval", "ecdf.pval.adj", "chatP.ecdf.cv")], 10)
+```
+
+The pathways are stored per direction and cell-group pair in `OC@net[[1]]` (e.g. `OC@net[[1]]$forward$Fibroblasts_to_Neutrophils`), with `chatP` and all the columns above. To keep only significant pathways, run `cal_netchat_bootstrap(..., pval_cutoff = 0.05)` instead.
+
+## A4. Visualization
+
+Cell-group level communication from joint to muscle: chord diagram (edge width = number of pathways) and bubble heatmap.
+
+```{r A4-chord}
+OC_chorddiagram(object = OC, net = OC@net[[1]]$forward, dir = "forward", category = "All", style = "total.counts")
+```
+
+```{r A4-bubble}
+OC_bubbleheatmap(object = OC, net = OC@net[[1]]$forward, dir = "forward", category = "All",
+                 size = "total.counts", color = "ave.weight")
+```
+
+The strongest pathways of one cell-group pair (river plot; `pref = "LS"` shows one pathway per LS):
+
+```{r A4-river}
+pair <- names(which.max(sapply(OC@net[[1]]$forward, NROW)))   # the pair with the most pathways
+pair
+OC_riverplot(df = OC@net[[1]]$forward[[pair]], pref = "LS", category = "All", n.path = 15,
+             text.color = FALSE, LS_name = TRUE)
+```
+
+Components with the largest inflow / outflow (needs ggplot2 ≥ 3.5) and GO enrichment of the targets (needs internet access for g:Profiler):
+
+```{r A4-rose}
+if (packageVersion("ggplot2") >= "3.5.0") components_rosediagram(df = OC@net[[1]]$forward[[pair]], category = "All", n = 5)
+```
+
+```{r A4-GO, eval = isTRUE(params$run.GO)}
+go <- OC_GOanalysis(df = OC@net[[1]]$forward[[pair]], layer = "Target")
+GOanalysis_scatterplot(df = go$result, n = 5, size = 6)
+```
+
+## A5. Network roles of the cell types
+
+`OC_net_centrality()` builds, for all pathways, each LS category and each LS, a network whose nodes are the `organ:cell type` groups and whose edges are the summed pathway scores, and computes the role of every node: **Sender** (outgoing strength), **Receiver** (incoming strength), **Mediator** (betweenness), **Influencer** (information centrality). It adds bootstrap intervals and a p-value against random cells, the split between intra- and inter-organ signaling, and the molecular layer (which receptors and SEs carry the flow, and which are bottlenecks).
+
+```{r A5}
+OC <- OC_net_centrality(OC, verbose = FALSE)
+Summary_centrality(OC, "roles", top = 3)
+Summary_centrality(OC, "organ")
+Summary_centrality(OC, "molecule", top = 8)
+```
+
+```{r A5-plots}
+OC_centrality_roles(OC)
+OC_centrality_scatter(OC)
+OC_centrality_organbar(OC)
+OC_molecule_hubplot(OC, layer = "Receptor")
+```
+
+## A6. Cell-type-specific pathways
+
+Which sender cell type dominates a pathway into a given receiver cell type? For each pathway and receiver cell type, the bootstrap results of all sender cell types carrying the pathway are pooled; a pool is **exclusive** (one sender only), **dominant** (the leader's p ≤ `alpha`, adjusted or raw) or **not specific**. Only senders that produce the LS are kept (`ls.tol`).
+
+`OC` went through `cal_netchat_bootstrap()` in A3, so its replicates are reused: nothing is resampled, and the number of replicates, `K` and `N` are those of A3.
+
+```{r A6}
+OC <- OC_celltype_specificity(OC, alpha = 0.05, dirs = "forward", verbose = FALSE)
+Summary_specificity(OC, "summary")
+top <- Summary_specificity(OC, "top", top = 10)
+top
+OC_specificity_heatmap(OC)
+```
+
+One pathway in detail: the bootstrap distribution of every competing sender cell type into one receiver cell type (`type = "violin"`), and the same pathway into every receiver cell type (`type = "heatmap"`).
+
+```{r A6-pathway, fig.width = 7, fig.height = 4.5}
+OC_pathway_specificity_plot(OC, path = top$Path[1], receiver.group = top$Receiver.group[1])
+OC_pathway_specificity_plot(OC, path = top$Path[1], type = "heatmap")
+```
+
+# Part B. Comparison analysis: joint ↔ muscle, Sick vs Healthy
+
+## B1. Build the object
+
+`ComparisonAnalysis = TRUE`, with the condition labels; the order of the conditions sets the sign of the comparisons: DI > 0 means a pathway is stronger in condition 1 (here Sick), while the centrality changes in B5 are condition 2 − condition 1 (use `OC_centrality_compare(CAOC, conditions = c("Healthy", "Sick"))` to reverse them).
+
+```{r B1}
+conditions <- c("Sick", "Healthy")
+inp <- get_inputs(organs)
+CAOC <- create_OrganChat(object = inp$data, organs = organs, idents.list = inp$idents,
+                         ComparisonAnalysis = TRUE, conditions = conditions, conditions.list = inp$conditions)
+CAOC <- CA_merge_metabolite.bygroup(CAOC,
+                                    metabolitedata.list.condition1 = lapply(organs, read_flux, condition = conditions[1]),
+                                    metabolitedata.list.condition2 = lapply(organs, read_flux, condition = conditions[2]),
+                                    type = "flux", scale.max = 10)
+CAOC <- CA_cal_scRNA.bygroup(CAOC, DB = OrganChatDB_mouse, mean_method = NULL, scale.max = 10)
+```
+
+## B2. Infer and test the pathways in both conditions
+
+`CA_net0_infer()` keeps the candidate pathways present in both conditions. `CA_net_analysis()` runs the probability and the bootstrap of each condition and keeps a pathway in both conditions when it passes the filters in at least one:
+
+* `CA_cutoff_value`: each component above the cutoff in at least one condition;
+* `CA_cutoff_chatP`: `chatP` above the cutoff in at least one condition;
+* `CA_cutoff_pval`: adjusted p-value ≤ cutoff in at least one condition (NULL = off);
+* `CA_cutoff_sd`, `CA_cutoff_CI`: stability filters (off by default).
+
+`seed` makes the bootstrap reproducible and resamples each cell group by its organ and cell-type names (see the overview); use the same `seed` and `R` in every comparison analysis whose sender organs you want to compare with `CAOC_organ_specificity()`.
+
+```{r B2}
+CAOC <- CA_net0_infer(CAOC, DB = OrganChatDB_mouse, target = targets)
+CAOC <- CA_net_analysis(CAOC, K = K, N = N, R = R, seed = seed,
+                        CA_cutoff_value = c(0, 0.2, 0.2, 0.2), CA_cutoff_chatP = 0.2, CA_cutoff_pval = NULL)
+```
+
+## B3. Differential pathways
+
+`DEpath_table()` puts the two conditions side by side and computes the differential index **DI** in (−1, 1) (positive: stronger in condition 1, here Sick), together with the p-values of each condition (`ecdf.pval_Sick`, `ecdf.pval.adj_Sick`, ...). `DI_cutoff`, `top` and `pval_cutoff` filter the table.
+
+```{r B3}
+CAOC <- DEpath_table(object = CAOC)
+dep <- CAOC@DEpath
+head(dep[order(-abs(dep$DI)), c("Direction", "Sender.group", "Receiver.group", "LS_name", "Receptor", "SE", "Target",
+                               "log2FC", "DI", "ecdf.pval.adj_Sick", "ecdf.pval.adj_Healthy")], 10)
+```
+
+All pathways of both conditions, with every column, in one table per condition:
+
+```{r B3-export}
+path.tables <- Export_path_table(CAOC)
+sapply(path.tables, nrow)
+```
+
+## B4. Visualization
+
+```{r B4-chord, fig.height = 5}
+CAOC_chorddiagram(object = CAOC, dir = "forward", category = "All", style = "total.counts", chatP_cutoff = 0.3)
+```
+
+```{r B4-bubble, fig.width = 10}
+CAOC_bubbleheatmap(object = CAOC, dir = "forward", category = "All", size = "total.counts", color = "ave.weight", ncol = 2)
+```
+
+Pathways with the largest |DI| from joint into one muscle cell type (here the one receiving the most pathways):
+
+```{r B4-DI}
+fwd <- CAOC@DEpath[CAOC@DEpath$Direction == "forward", ]
+rg <- names(which.max(table(fwd$Receiver.group)))
+CAOC_DI_barplot(df = fwd[fwd$Receiver.group == rg, ], n = 5, axis.text.size = 12)
+```
+
+## B5. Change of the network roles
+
+On a two-condition object `OC_net_centrality()` analyzes both conditions and compares them: the change of every role, organ flow and molecular measure, with a bootstrap interval and p-value. Comparisons use each node's share of the network by default, so that a global rise or fall of all scores does not make every node change.
+
+```{r B5}
+CAOC <- OC_net_centrality(CAOC, verbose = FALSE)
+Summary_centrality(CAOC, "change.organflow")
+Summary_centrality(CAOC, "change", top = 3)
+```
+
+```{r B5-plots}
+OC_centrality_change(CAOC)
+OC_centrality_rolechange(CAOC)
+```
+
+## B6. Cell-type-specific pathways in both conditions
+
+`CAOC_celltype_specificity()` runs the analysis of A6 in each condition, on the replicates kept by `CA_net_analysis()` (no new resampling). The pathways are the same in both conditions, so the calls can be compared directly; the tables have a `condition` column, and the plots show the two conditions side by side.
+
+```{r B6}
+CAOC <- CAOC_celltype_specificity(CAOC, alpha = 0.05, dirs = "forward", verbose = FALSE)
+Summary_specificity(CAOC, "summary")
+OC_specificity_heatmap(CAOC)
+top.ca <- Summary_specificity(CAOC, "top", condition = "Sick")
+head(top.ca, 5)
+```
+
+```{r B6-pathway, fig.width = 10, fig.height = 4.5}
+OC_pathway_specificity_plot(CAOC, path = top.ca$Path[1], receiver.group = top.ca$Receiver.group[1])
+OC_pathway_specificity_plot(CAOC, path = top.ca$Path[1], type = "heatmap")
+```
+
+To compare the same cell type in several sender organs that each have their own comparison analysis with the same receiver organ (e.g. joint ↔ muscle and skin ↔ muscle, both run with the same `seed` and `R`), use `CAOC_organ_specificity(list(joint = CAOC_jm, skin = CAOC_skm), receiver = "muscle")`; in a multi-organ analysis, `MOOC_organ_specificity()` (C4) does the same from `MO_pairwise_analysis()`.
+
+# Part C. Multi-organ analysis: joint, muscle and spleen, Sick vs Healthy
+
+## C1. Build the object and run every organ pair
+
+A multi-organ object is a comparison object with more than two organs. `MO_pairwise_analysis()` runs the comparison workflow of Part B (`CA_net0_infer()` and `CA_net_analysis()`) on every pair of organs and returns a list of their pathway networks (the last element is the table of pairs). The run time grows with the number of organ pairs. With `seed`, each organ is resampled identically in every pair it belongs to, and the replicates of every pair are kept (`keep.replicates = TRUE`) for `MOOC_organ_specificity()` (C4).
+
+```{r C1}
+mo.organs <- c("joint", "muscle", "spleen")
+inp <- get_inputs(mo.organs)
+MOOC <- create_OrganChat(object = inp$data, organs = mo.organs, idents.list = inp$idents,
+                         ComparisonAnalysis = TRUE, conditions = conditions, conditions.list = inp$conditions)
+MOOC <- MO_cal_scRNA.bygroup(MOOC, DB = OrganChatDB_mouse, mean_method = NULL, scale.max = 10)
+MOOC <- MO_merge_metabolite.bygroup(MOOC,
+                                    metabolitedata.list.condition1 = lapply(mo.organs, read_flux, condition = conditions[1]),
+                                    metabolitedata.list.condition2 = lapply(mo.organs, read_flux, condition = conditions[2]),
+                                    type = "flux", scale.max = 10)
+t0 <- Sys.time()
+MOOC.net <- MO_pairwise_analysis(MOOC, DB = OrganChatDB_mouse, target = targets, K = K, N = N, R = R, seed = seed,
+                                 CA_cutoff_value = c(0, 0.2, 0.2, 0.2), CA_cutoff_chatP = 0.2)
+Sys.time() - t0
+MOOC.net[[length(MOOC.net)]]   # the organ pairs
+```
+
+## C2. Multi-organ network
+
+`MO_networkconstruct()` sums the pathways between organs (per LS category; `chatP_cutoff` drops weak pathways) and `MO_networkplot()` draws the organ network of each condition (`style = "total.counts"` or `"ave.weight"`).
+
+```{r C2}
+MOOC.plot <- MO_networkconstruct(object = MOOC, MO.net.list = MOOC.net, category = "All", chatP_cutoff = 0.5)
+MO_networkplot(network.input = MOOC.plot, style = "total.counts")
+```
+
+## C3. Network roles across organs
+
+`OC_net_centrality()` accepts the list from `MO_pairwise_analysis()` and builds one network over the cell types of all organs, per condition, with the comparison of the two conditions. With more than two organs, a cell type can relay signals between organs, so the Mediator role becomes informative. Here the network roles are point estimates (no intervals or p-values).
+
+```{r C3}
+MO.cent <- OC_net_centrality(MOOC.net, verbose = FALSE)
+MO.cent
+OC_centrality_roles(MO.cent, condition = "Sick")
+Summary_centrality(MO.cent, "organflow", condition = "Sick")
+OC_centrality_change(MO.cent)
+```
+
+## C4. Organ-specific pathways
+
+When the same cell type exists in several sender organs, which organ's cell type dominates a pathway into a receiver cell type? `MOOC_organ_specificity()` takes muscle as the receiver and the other organs (joint, spleen) as senders. For each condition, every pathway into each muscle cell type is compared across the sender organs' shared cell types (here T cells): the replicates of the organ pairs joint ↔ muscle and spleen ↔ muscle are pooled (no new resampling; muscle was resampled identically in both pairs thanks to `seed`) and every pool is classified as in A6.
+
+```{r C4}
+OS <- MOOC_organ_specificity(MOOC, MOOC.net, receiver = "muscle", alpha = 0.05, verbose = FALSE)
+OS
+Summary_specificity(OS, "summary")
+top.os <- Summary_specificity(OS, "top", top = 10, condition = "Sick")
+top.os
+OC_specificity_heatmap(OS)   # grey tiles: the cell type carries pathways there, none specific
+```
+
+```{r C4-pathway, fig.width = 8, fig.height = 4.5}
+OC_pathway_specificity_plot(OS, path = top.os$Path[1], receiver.group = top.os$Receiver.group[1],
+                            sender.group = top.os$Sender.group[1])
+```
+
+# Where the results are
+
+| Result | Location |
+|---|---|
+| pathways per direction and cell-group pair | `object@net` (single condition: `object@net[[1]]`; comparison: `object@net$<condition>`) |
+| all tested pathways with p-values | `object@options$ecdf.pvalue$table`; per condition `object@options$ecdf.pvalue.conditions[[<condition>]]$table` |
+| differential pathways | `object@DEpath` (`DEpath_table()`) |
+| network roles | `object@options$centrality`; `Export_centrality_table()`, `Summary_centrality()` |
+| cell-type specificity | `object@options$celltype.specificity`; comparison: `object@options$celltype.specificity.conditions`; `Summary_specificity()`, `OC_pathway_specificity_plot()` |
+| organ specificity | the result of `MOOC_organ_specificity()` / `CAOC_organ_specificity()` (one result per condition); `Summary_specificity()`, `OC_pathway_specificity_plot()` |
+| multi-organ networks | the list returned by `MO_pairwise_analysis()`; the replicates of each organ pair in `attr(MOOC.net[[k]], "ecdf.pvalue")` |
+
+```{r session}
+sessionInfo()
+```

@@ -6,23 +6,27 @@
 \usage{
 cal_scRNA.bygroup(
   object,
-  DB = OrganChatDB,
+  DB = OrganChat::OrganChatDB_mouse,
   mean_method = NULL,
   scale.max = 10,
-  single.condition = TRUE
+  single.condition = TRUE,
+  scale.DG = FALSE
 )
 }
 \arguments{
 \item{object}{an OrganChat object}
 
-\item{DB}{the corresponding OrganChatDB used in the analysis.}
+\item{DB}{the OrganChatDB used in the analysis, OrganChatDB_mouse (default) or OrganChatDB_human.}
 
-\item{mean_method}{it is NULL by default and a weighted mean will be calculated (which is statisticallt more robust against noise).
+\item{mean_method}{it is NULL by default and the trimean will be calculated (which is more robust against noise).
 If the input is "mean", then the arithmetic mean will be calculated.}
 
-\item{scale.max}{the maximum value used to scale the data, which is 10 by default. No scaling will be performed if the input is NULL.}
+\item{scale.max}{the maximum value used to scale the LS data, which is 10 by default. No scaling will be performed if the input is NULL.
+Both organs are scaled by the same value, the largest mean expression over all genes and clusters of the two organs.}
 
 \item{single.condition}{the input is TRUE by default.}
+
+\item{scale.DG}{whether to scale the DG data in the same way as the LS data, FALSE by default.}
 }
 \value{
 an OrganChat object

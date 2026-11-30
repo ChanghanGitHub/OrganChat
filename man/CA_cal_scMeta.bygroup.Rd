@@ -18,15 +18,15 @@ CA_cal_scMeta.bygroup(
 \arguments{
 \item{object}{an OrganChat object}
 
-\item{scMeta.data}{normalized metabolite amount matrix (metabolite-by-cell).}
+\item{scMeta.data}{normalized metabolite matrix (metabolite-by-cell) of one organ, or a list of matrices (one per organ).}
 
-\item{organ.name}{a char contains the organ names to be calculated.}
+\item{organ.name}{the organ name of each matrix; it can be NULL if scMeta.data is a list named by the organs.}
 
-\item{idents}{a char of cluster labels to group the cells.}
+\item{idents}{the cluster labels of the cells; a list (one per organ) if scMeta.data is a list.}
 
-\item{conditions.label}{a char of condition labels.}
+\item{conditions.label}{the condition labels of the cells; a list (one per organ) if scMeta.data is a list.}
 
-\item{mean_method}{it is NULL by default and a weighted mean will be calculated (which is statisticallt more robust against noise).
+\item{mean_method}{it is NULL by default and the trimean will be calculated (which is more robust against noise).
 If the input is "mean", then the arithmetic mean will be calculated.}
 
 \item{type}{for metabolite data, OrganChat accepts two types of measurements, "amount" and "flux". The default type is "amount",
@@ -39,6 +39,6 @@ an OrganChat object
 }
 \description{
 If single-cell metabolite data is available, then this function can be applied to calculate the
-average metabolite amount in each cell cluster in both conditions. The input must be the normalized amount matrix.
-It should be applied to each organ if the data is available for multiple organs.
+average metabolite amount (or flux) in each cell cluster in both conditions. The input must be the normalized matrix.
+The data of all organs should be given in one call (as lists), so that all organs in both conditions are scaled together.
 }

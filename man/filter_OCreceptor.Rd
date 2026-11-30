@@ -6,7 +6,7 @@
 \usage{
 filter_OCreceptor(
   object,
-  DB = OrganChatDB,
+  DB = OrganChat::OrganChatDB_mouse,
   LRDB = LRDB,
   mean_method = NULL,
   exp_cutoff = NULL,
@@ -16,14 +16,15 @@ filter_OCreceptor(
 \arguments{
 \item{object}{an OrganChat object}
 
-\item{DB}{the corresponding OrganChatDB used in the analysis.}
+\item{DB}{the OrganChatDB used in the analysis: \code{OrganChatDB_mouse} (default) or
+\code{OrganChatDB_human}, both shipped with the package.}
 
 \item{LRDB}{an additional ligand-receptor database, such as CellChatDB, should be a data frame contains ligand-receptor pairs.}
 
 \item{mean_method}{it is NULL by default and a weighted mean will be calculated (which is statisticallt more robust against noise).
 If the input is "mean", then the arithmetic mean will be calculated.}
 
-\item{exp_cutoff}{a scalar used to identify highly expressed ligands.}
+\item{exp_cutoff}{a scalar used to identify highly expressed ligands. NULL by default: no receptor is removed.}
 
 \item{single.condition}{the input is TRUE by default.}
 }

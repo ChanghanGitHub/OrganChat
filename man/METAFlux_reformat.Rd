@@ -8,8 +8,9 @@ METAFlux_reformat(
   flux,
   cell.types,
   exclude = "None",
-  METAFlux_lookup = METAFlux_lookup,
-  scale.byflux = TRUE
+  METAFlux_lookup = OrganChat::METAFlux_lookup,
+  scale.byflux = NULL,
+  scale.method = NULL
 )
 }
 \arguments{
@@ -22,11 +23,15 @@ The input should be one of the following: "None", "external_medium", "internal_m
 
 \item{METAFlux_lookup}{use the METAFlux_lookup database to match the reaction ID.}
 
-\item{scale.byflux}{a boolean value to determine if scale the average influx and outflux data to 0 and 1 or -1 and 0, respectively.}
+\item{scale.byflux}{no longer used (the min-max scaling has been removed), see scale.method.}
+
+\item{scale.method}{"none" (default): the average flux is not scaled here, but together with the other organ in merge_metabolite.bygroup.
+"byflux": the release and uptake are divided by the largest release and the largest uptake of this organ, respectively.}
 }
 \value{
 a data frame
 }
 \description{
-Calculate the average flux value based on the bootstrap results; scale the influx and outflux, respectively; adding cluster labels, reaction IDs, etc.
+Calculate the average flux value based on the bootstrap results; adding cluster labels, reaction IDs, etc.
+The cell type k in the METAFlux output is labelled as cell.types\link{k}, so cell.types must be in the same order as in run_METAFlux.
 }

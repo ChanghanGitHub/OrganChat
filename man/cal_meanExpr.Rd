@@ -15,13 +15,13 @@ cal_meanExpr(
 \arguments{
 \item{data}{normalized expression matrix (gene-by-cell).}
 
-\item{celluse}{a char contains cell barcodes to be used to select cells. It is NULL by default, meaning all the cells will be used.}
+\item{celluse}{a char contains cell barcodes to be used to select cells.}
 
-\item{geneuse}{a char contains gene symbols to be used to select genes. It is NULL by default, meaning all the genes will be calculated.}
+\item{geneuse}{a char contains gene symbols to be used to select genes.}
 
 \item{idents}{a char of cluster labels to group the cells.}
 
-\item{mean_method}{it is NULL by default and a weighted mean will be calculated (which is statisticallt more robust against noise).
+\item{mean_method}{it is NULL by default and the trimean (0.25\emph{Q1 + 0.5}Q2 + 0.25*Q3) will be calculated, which is more robust against noise.
 If the input is "mean", then the arithmetic mean will be calculated.}
 }
 \value{

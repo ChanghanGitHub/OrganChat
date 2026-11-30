@@ -21,7 +21,7 @@ OC_riverplot(
 \arguments{
 \item{df}{a data frame of LS-T pathways from OrganChat object}
 
-\item{pref}{a char indicating the preference when selecting the pathways, the input should be one of the following: "chatP", "LS", "Receptor", "TF", "Target"
+\item{pref}{a char indicating the preference when selecting the pathways, the input should be one of the following: "chatP", "LS", "Receptor", "SE", "Target"
 The default value is "LS", meaning OrganChat will try to cover as many LS as possible, by selecting one LS-T pathway of each LS (ranked by the communication probability) until reaching the limit n.path.
 If the input is "chatP", then OrganChat will select the top n.path LS-T pathways based on the communication probability.}
 
@@ -30,7 +30,7 @@ The default value is "All", meaning all the LS will be included.}
 
 \item{n.path}{total number pathways to plot, the default value is 20.}
 
-\item{text.color}{the default value is TRUE.}
+\item{text.color}{TRUE (default) draws the flows with \code{geom_flow()}, FALSE with \code{geom_flow(stat = "alluvium")}. Labels and box outlines are always black.}
 
 \item{LS_name}{a boolean value to specify if the metabolite name is used, the default value is TRUE. Otherwise the HMDB ID will be presented.}
 
@@ -42,7 +42,7 @@ The default value is "All", meaning all the LS will be included.}
 
 \item{type}{argument of the scale_fill_continuous function, the default value is "viridis".}
 
-\item{palette}{argument of the scale_color_distiller function, the default value is "RdPu".}
+\item{palette}{no longer used (the box outlines are black); kept so that older calls still run.}
 }
 \value{
 a ggplot2 object

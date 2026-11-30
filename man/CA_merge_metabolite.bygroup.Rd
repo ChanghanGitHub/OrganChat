@@ -22,7 +22,8 @@ CA_merge_metabolite.bygroup(
 \item{type}{for metabolite data, OrganChat accepts two types of measurements, "amount" and "flux". The default type is "amount",
 which means the data should be non-negative values. The "flux" data may have both negative (uptake) and positive (release) values.}
 
-\item{scale.max}{the maximum value used to scale the data, which is 10 by default. No scaling will be performed if the input is NULL.}
+\item{scale.max}{the maximum value used to scale the data, which is 10 by default. No scaling will be performed if the input is NULL.
+Both organs in both conditions are scaled together (see merge_metabolite.bygroup).}
 }
 \value{
 an OrganChat object

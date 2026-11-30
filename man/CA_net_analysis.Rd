@@ -8,12 +8,15 @@ CA_net_analysis(
   object,
   K = 0.5,
   N = 2,
-  R = 5,
+  R = 1000,
   CI = 0.95,
   CA_cutoff_value = NULL,
   CA_cutoff_chatP = NULL,
   CA_cutoff_sd = NULL,
-  CA_cutoff_CI = 0
+  CA_cutoff_CI = 0,
+  CA_cutoff_pval = NULL,
+  keep.replicates = TRUE,
+  seed = NULL
 )
 }
 \arguments{
@@ -23,7 +26,7 @@ CA_net_analysis(
 
 \item{N}{Hill coefficient, the default value is 2.}
 
-\item{R}{the number of bootstrap testing to perfomr, the default value is 5.}
+\item{R}{the number of bootstrap and permutation replicates (see cal_netchat_bootstrap), 1000 by default.}
 
 \item{CI}{value of confidence interval, CI = 0.95 by default.}
 
@@ -38,6 +41,15 @@ The default value is NULL.}
 
 \item{CA_cutoff_CI}{S-T pathways with a total number of components lying within the confidence interval smaller than this value under at least one condition will be removed.
 The default value is 0. The input must be 0,1,2, or 3.}
+
+\item{CA_cutoff_pval}{LS-T pathways with an adjusted p-value (ecdf.pval.adj) higher than this cutoff value under both conditions will be removed.
+The default value is NULL.}
+
+\item{keep.replicates}{whether to keep the bootstrap and null replicates of each condition in object@options$ecdf.pvalue.conditions
+(used by OC_net_centrality), TRUE by default.}
+
+\item{seed}{an integer seed for the bootstrap, NULL by default. With a seed, each cell group is resampled according to its organ and
+cell type names, so the comparison analyses sharing an organ draw the same resamples of this organ (needed by CAOC_organ_specificity).}
 }
 \value{
 an OrganChat object

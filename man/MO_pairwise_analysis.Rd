@@ -6,31 +6,35 @@
 \usage{
 MO_pairwise_analysis(
   object,
-  DB = OrganChatDB,
+  DB = OrganChat::OrganChatDB_mouse,
   LS = NULL,
   receptor = NULL,
-  tf = NULL,
+  se = NULL,
   target = NULL,
   K = 0.5,
   N = 2,
-  R = 5,
+  R = 1000,
   CI = 0.95,
   CA_cutoff_value = NULL,
   CA_cutoff_chatP = NULL,
   CA_cutoff_sd = NULL,
-  CA_cutoff_CI = 0
+  CA_cutoff_CI = 0,
+  CA_cutoff_pval = NULL,
+  seed = NULL,
+  keep.replicates = TRUE,
+  tf = NULL
 )
 }
 \arguments{
 \item{object}{an OrganChat object}
 
-\item{DB}{the corresponding OrganChatDB used in the analysis.}
+\item{DB}{the OrganChatDB used in the analysis, OrganChatDB_mouse (default) or OrganChatDB_human.}
 
 \item{LS}{the list of LS used for inferring the pathways, the input is NULL by default, which means all will be used.}
 
 \item{receptor}{the list of Receptor used for inferring the pathways, the input is NULL by default, which means all will be used.}
 
-\item{tf}{the list of Signaling Effector used for inferring the pathways, the input is NULL by default, which means all will be used.}
+\item{se}{the list of signaling effectors (SE) used for inferring the pathways, the input is NULL by default, which means all will be used.}
 
 \item{target}{the list of Target used for inferring the pathways, the input is NULL by default, which means all will be used.}
 
@@ -38,7 +42,7 @@ MO_pairwise_analysis(
 
 \item{N}{Hill coefficient, the default value is 2.}
 
-\item{R}{the number of bootstrap testing to perfomr, the default value is 5.}
+\item{R}{the number of bootstrap and permutation replicates (see cal_netchat_bootstrap), 1000 by default.}
 
 \item{CI}{value of confidence interval, CI = 0.95 by default.}
 
@@ -53,9 +57,19 @@ The default value is NULL.}
 
 \item{CA_cutoff_CI}{S-T pathways with a total number of components lying within the confidence interval smaller than this value under at least one condition will be removed.
 The default value is 0. The input must be 0,1,2, or 3.}
+
+\item{CA_cutoff_pval}{LS-T pathways with an adjusted p-value higher than this cutoff value under both conditions will be removed.
+The default value is NULL.}
+
+\item{seed}{an integer seed for the bootstrap, NULL by default. With a seed, each organ is resampled in the same way in all the organ pairs
+(needed by MOOC_organ_specificity).}
+
+\item{keep.replicates}{whether to keep the bootstrap replicates of each organ pair (attribute "ecdf.pvalue" of each element), TRUE by default.}
+
+\item{tf}{the former name of 'se', still accepted.}
 }
 \value{
-a list
+a list: one element per organ pair (the pathways in both conditions), and the table of the organ pairs as the last element.
 }
 \description{
 Calculate the communication probability, perform bootstrap tests, and filter the LS-T pathways for each organ and condition. Store the results as a list.

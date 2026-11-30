@@ -9,7 +9,7 @@ select_paths(df, pref = "LS", category = "All", n.path = 20)
 \arguments{
 \item{df}{a data frame of LS-T pathways}
 
-\item{pref}{a char indicating the preference when selecting the pathways, the input should be one of the following: "chatP", "LS", "Receptor", "TF", "Target"
+\item{pref}{a char indicating the preference when selecting the pathways, the input should be one of the following: "chatP", "LS", "Receptor", "SE", "Target"
 The default value is "LS", meaning OrganChat will try to cover as many LS as possible, by selecting one LS-T pathway of each LS (ranked by the communication probability) until reaching the limit n.path.
 If the input is "chatP", then OrganChat will select the top n.path LS-T pathways based on the communication probability.}
 

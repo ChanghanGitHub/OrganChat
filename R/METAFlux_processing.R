@@ -124,7 +124,11 @@ run_METAFlux <- function(Data.input,
 
   #calculate the fractions of celltype/clusters
   x = round(table(Data.input@meta.data[ , myident])/nrow(Data.input@meta.data), 3)
-  x[1] = 1- sum(x[2:length(x)])
+  if(length(x) > 1){
+    x[1] = 1- sum(x[2:length(x)])
+  }else{
+    x[1] = 1
+  }
 
   flux = compute_sc_flux(num_cell = length(x), fraction = unname(x), fluxscore = scores, medium = medium)
 
@@ -132,16 +136,33 @@ run_METAFlux <- function(Data.input,
 }
 
 
+# cell type k in the METAFlux output -> cell.types[k]
+.oc_metaflux_cluster <- function(cluster, cell.types) {
+  cluster = as.character(cluster)
+  is.cell = cluster != "external_medium"
+  k = suppressWarnings(as.integer(cluster[is.cell]))
+  if( anyNA(k) || any(k < 1 | k > length(cell.types)) ){
+    stop("The cell type numbers in the METAFlux output (1 to ", max(k, na.rm = TRUE), ") do not match ",
+         "'cell.types' (", length(cell.types), " cell types).")
+  }
+  cluster[is.cell] = as.character(cell.types)[k]
+  return(cluster)
+}
+
+
 #' @title Process and reformat the METAFlux output
 #' @description
-#' Calculate the average flux value based on the bootstrap results; scale the influx and outflux, respectively; adding cluster labels, reaction IDs, etc.
+#' Calculate the average flux value based on the bootstrap results; adding cluster labels, reaction IDs, etc.
+#' The cell type k in the METAFlux output is labelled as cell.types[k], so cell.types must be in the same order as in run_METAFlux.
 #'
 #' @param flux the METAFlux output table
 #' @param cell.types a char of cell cluster levels
 #' @param exclude specify if neglect the the reactions driven by external_medium, internal_medium, or both.
 #' The input should be one of the following: "None", "external_medium", "internal_medium", "Both". The default value is "None".
 #' @param METAFlux_lookup use the METAFlux_lookup database to match the reaction ID.
-#' @param scale.byflux a boolean value to determine if scale the average influx and outflux data to 0 and 1 or -1 and 0, respectively.
+#' @param scale.byflux no longer used (the min-max scaling has been removed), see scale.method.
+#' @param scale.method "none" (default): the average flux is not scaled here, but together with the other organ in merge_metabolite.bygroup.
+#' "byflux": the release and uptake are divided by the largest release and the largest uptake of this organ, respectively.
 #'
 #' @return a data frame
 #'
@@ -159,8 +180,9 @@ run_METAFlux <- function(Data.input,
 METAFlux_reformat <- function(flux,
                               cell.types,
                               exclude = "None",
-                              METAFlux_lookup = METAFlux_lookup,
-                              scale.byflux = TRUE){
+                              METAFlux_lookup = OrganChat::METAFlux_lookup,
+                              scale.byflux = NULL,
+                              scale.method = NULL){
 
   if(is.null(cell.types)){ stop("The file 'cell.types' is missing.") }
 
@@ -171,7 +193,17 @@ METAFlux_reformat <- function(flux,
   }
 
   if(is.null(METAFlux_lookup)){ stop("The file 'METAFlux_lookup' is missing.") }
-  if(is.null(scale.byflux)){ scale.byflux = TRUE }
+
+  # scaling method ('scale.byflux' is not used anymore)
+  if(!is.null(scale.byflux)){
+    warning("'scale.byflux' is no longer used: the earlier min-max scaling was incorrect and has been removed. ",
+            "The flux is returned according to 'scale.method' (default \"none\", not scaled); both organs are ",
+            "scaled together in merge_metabolite.bygroup().")
+  }
+  if(is.null(scale.method)){ scale.method = "none" }
+  if( !scale.method %in% c("none", "byflux") ){
+    stop("The input 'scale.method' must be either 'none' or 'byflux'.")
+  }
 
   # separate it into two parts: celltype & external_medium
   flux_celltype <- flux[ (startsWith(rownames(flux), "celltype") ) ==TRUE, ]
@@ -185,18 +217,18 @@ METAFlux_reformat <- function(flux,
   # for "flux_celltype_normal"
   df <- flux_celltype_normal
   x <- str_split(rownames(df), fixed(" "), n=3)
-  cluster <- c()
-  ReactionID <- c()
+  cluster <- character(0)
+  ReactionID <- character(0)
 
-  for (i in 1:length(x)) {
+  for (i in seq_along(x)) {
     cluster <- c(cluster, x[[i]][2])
     ReactionID <- c(ReactionID, x[[i]][3])
   }
 
   df$cluster <- as.factor(cluster)
   df$ReactionID <- ReactionID
-  df$celltype_internal_medium <- "FALSE"
-  rownames(df) <- 1:length(x)
+  df$celltype_internal_medium <- rep("FALSE", nrow(df))
+  rownames(df) <- seq_along(x)
   # output
   df.normal <- df
 
@@ -204,18 +236,18 @@ METAFlux_reformat <- function(flux,
   # for "flux_celltype_inmedium"
   df <- flux_celltype_inmedium
   x <- str_split(rownames(df), fixed(" "), n=4)
-  cluster <- c()
-  ReactionID <- c()
+  cluster <- character(0)
+  ReactionID <- character(0)
 
-  for (i in 1:length(x)) {
+  for (i in seq_along(x)) {
     cluster <- c(cluster, x[[i]][2])
     ReactionID <- c(ReactionID, x[[i]][4])
   }
 
   df$cluster <- as.factor(cluster)
   df$ReactionID <- ReactionID
-  df$celltype_internal_medium <- "TRUE"
-  rownames(df) <- 1:length(x)
+  df$celltype_internal_medium <- rep("TRUE", nrow(df))
+  rownames(df) <- seq_along(x)
   # output
   df.inmedium <- df
 
@@ -223,18 +255,18 @@ METAFlux_reformat <- function(flux,
   # for "flux_exmedium"
   df <- flux_exmedium
   x <- str_split(rownames(df), fixed(" "), n=2)
-  cluster <- c()
-  ReactionID <- c()
+  cluster <- character(0)
+  ReactionID <- character(0)
 
-  for (i in 1:length(x)) {
+  for (i in seq_along(x)) {
     cluster <- c(cluster, x[[i]][1])
     ReactionID <- c(ReactionID, x[[i]][2])
   }
 
   df$cluster <- as.factor(cluster)
   df$ReactionID <- ReactionID
-  df$celltype_internal_medium <- "FALSE"
-  rownames(df) <- 1:length(x)
+  df$celltype_internal_medium <- rep("FALSE", nrow(df))
+  rownames(df) <- seq_along(x)
   # output
   df.exmedium <- df
 
@@ -242,21 +274,21 @@ METAFlux_reformat <- function(flux,
 
   if( exclude == "None" ){
     flux_reformatted <- rbind(df.normal, df.inmedium, df.exmedium)
-    flux_reformatted$cluster <- as.factor(flux_reformatted$cluster)
-    levels(flux_reformatted$cluster) <- c(cell.types, "external_medium")
+    cluster.levels <- c(cell.types, "external_medium")
   }else if( exclude == "Both" ){
     flux_reformatted <- df.normal
-    flux_reformatted$cluster <- as.factor(flux_reformatted$cluster)
-    levels(flux_reformatted$cluster) <- c(cell.types)
+    cluster.levels <- c(cell.types)
   }else if( exclude == "internal_medium" ){
     flux_reformatted <- rbind(df.normal, df.exmedium)
-    flux_reformatted$cluster <- as.factor(flux_reformatted$cluster)
-    levels(flux_reformatted$cluster) <- c(cell.types, "external_medium")
+    cluster.levels <- c(cell.types, "external_medium")
   }else if( exclude == "external_medium" ){
     flux_reformatted <- rbind(df.normal, df.inmedium)
-    flux_reformatted$cluster <- as.factor(flux_reformatted$cluster)
-    levels(flux_reformatted$cluster) <- c(cell.types)
+    cluster.levels <- c(cell.types)
   }
+  # cell type k of METAFlux -> cell.types[k]
+  flux_reformatted$cluster <- factor(.oc_metaflux_cluster(flux_reformatted$cluster, cell.types),
+                                     levels = cluster.levels)
+
 
   # sd & mean
   n_bootstrap = ncol(flux)
@@ -267,15 +299,20 @@ METAFlux_reformat <- function(flux,
   matched_ID <- METAFlux_lookup$ReactionID[METAFlux_lookup$Status == 1]
   flux_reformatted <- flux_reformatted[ (flux_reformatted$ReactionID %in% matched_ID), ]
 
-  if( scale.byflux == TRUE ){
-    flux_r <- flux_reformatted[flux_reformatted$Mean > 0, ] # release
-    flux_u <- flux_reformatted[flux_reformatted$Mean < 0, ] # uptake
-    # scale the values
-    flux_r$Mean <- (flux_r$Mean - min(flux_r$Mean)) / (max(flux_r$Mean) - min(flux_r$Mean))
-    flux_u$Mean <- -(flux_u$Mean - min(flux_u$Mean)) / (max(flux_u$Mean) - min(flux_u$Mean))
-    # merge
-    flux_output <- rbind(flux_r, flux_u)
-  }else if( scale.byflux == FALSE ){
+  if( scale.method == "byflux" ){
+    # release / largest release, uptake / largest uptake (over the cell type rows)
+    m = flux_reformatted$Mean
+    is.cell = as.character(flux_reformatted$cluster) != "external_medium"
+    pos = !is.na(m) & m > 0
+    neg = !is.na(m) & m < 0
+    m.r = suppressWarnings(max(m[is.cell & pos]))    # -Inf if there is no release
+    m.u = suppressWarnings(max(-m[is.cell & neg]))   # -Inf if there is no uptake
+    if(is.finite(m.r)){ m[pos] = m[pos]/m.r }
+    if(is.finite(m.u)){ m[neg] = m[neg]/m.u }
+    flux_reformatted$Mean = m
+    flux_output <- flux_reformatted
+  }else{
+    # average flux, not scaled
     flux_output <- flux_reformatted
   }
 
@@ -286,12 +323,15 @@ METAFlux_reformat <- function(flux,
 #' @title Convert the processed METAFlux output for OrganChat analysis
 #' @description
 #' Match the ReactionID (Metabolite name) to the HMDB ID, construct the data frame (row--metabolites (LS), col--clusters) that is ready
-#' to be stored under "OrganChat object - LSdata - organ".
+#' to be stored under "OrganChat object - LSdata - organ". A reaction matched to the same HMDB ID more than once
+#' (through several names in \code{METAFlux_lookup} or \code{hmdb_dictionary}) is counted once.
 #'
 #' @param cell.types a char of cell cluster levels
 #' @param flux the processed and reformated METAFlux output table
-#' @param METAFlux_lookup use the METAFlux_lookup database to match the reaction ID.
-#' @param hmdb_dictionary OrganChat-provided database matching "metabolite name" and the HMDB ID.
+#' @param METAFlux_lookup use the METAFlux_lookup database to match the reaction ID; the copy shipped with
+#' the package (\code{METAFlux_lookup}) by default.
+#' @param hmdb_dictionary OrganChat-provided database matching "metabolite name" and the HMDB ID;
+#' \code{OrganChatDB_hmdb_dictionary}, shipped with the package, by default.
 #'
 #' @return a data frame
 #'
@@ -304,21 +344,25 @@ METAFlux_reformat <- function(flux,
 #'
 METAFlux_convert_OrganChat <- function(cell.types,
                                        flux,
-                                       METAFlux_lookup = METAFlux_lookup,
-                                       hmdb_dictionary = OrganChatDB_hmdb_dictionary){
+                                       METAFlux_lookup = OrganChat::METAFlux_lookup,
+                                       hmdb_dictionary = OrganChat::OrganChatDB_hmdb_dictionary){
 
   if(is.null(cell.types)){ stop("The file 'cell.types' is missing.") }
   if(is.null(METAFlux_lookup)){ stop("The file 'METAFlux_lookup' is missing.") }
   if(is.null(hmdb_dictionary)){ stop("The file 'hmdb_dictionary' is missing.") }
 
   flux <- flux[ flux$cluster %in% cell.types , c("cluster", "ReactionID", "Mean")]
-  flux <- left_join(flux, METAFlux_lookup, by = join_by(ReactionID), relationship = "many-to-many")
-  # fix the upper/lower case issue
-  flux$Name <- tolower(flux$Name)
-  hmdb_dictionary$Name <- tolower(hmdb_dictionary$Name)
 
-  # fine the matched meta IDs
-  flux <- left_join(flux, hmdb_dictionary, by = join_by(Name), multiple = "all", relationship = "many-to-many")
+  # the HMDB IDs of each reaction, matched by the metabolite name (upper/lower case ignored)
+  lookup <- data.frame(ReactionID = METAFlux_lookup$ReactionID, Name = tolower(METAFlux_lookup$Name))
+  lookup <- lookup[lookup$ReactionID %in% flux$ReactionID, ]
+  dict <- data.frame(ID = hmdb_dictionary$ID, Name = tolower(hmdb_dictionary$Name))
+  dict <- dict[dict$Name %in% lookup$Name, ]
+  reaction.ID <- left_join(lookup, dict, by = join_by(Name), relationship = "many-to-many")
+  # a reaction matched to the same HMDB ID more than once (through several names) is counted once
+  reaction.ID <- unique(reaction.ID[ , c("ReactionID", "ID")])
+
+  flux <- left_join(flux, reaction.ID, by = join_by(ReactionID), relationship = "many-to-many")
   flux_output <- data.frame(Metabolite = flux$ID, Value = flux$Mean, Cluster = flux$cluster)
   flux_output <- aggregate(flux_output$Value, by = list(flux_output$Metabolite, flux_output$Cluster), sum)
   colnames(flux_output) <- c("Metabolite", "Cluster", "Value")
@@ -329,22 +373,10 @@ METAFlux_convert_OrganChat <- function(cell.types,
   }
 
   flux_output$Cluster <- factor(flux_output$Cluster, levels = cell.types)
-  if(length(unique(table(flux_output$Cluster)))!=1){
-    warning("Number of metabolites in each cluster is not equal.")
-    n.keep = min(table(flux_output$Cluster))
-    flux_output %>%
-      group_by(flux_output$Cluster) %>%
-      slice_head(n = n.keep) %>%
-      ungroup() -> flux_output
-  }
-
-  if(length(unique(table(flux_output$Metabolite)))!=1){
-    warning("Number of clusters in each metabolite is not equal.")
-    n.keep = min(table(flux_output$Metabolite))
-    flux_output %>%
-      group_by(flux_output$Metabolite) %>%
-      slice_head(n = n.keep) %>%
-      ungroup() -> flux_output
+  # a metabolite missing in a cluster has no flux there (0 below)
+  missing = any(table(flux_output$Metabolite) != length(cell.types))
+  if(missing){
+    warning("Some metabolites are missing in some clusters, their flux is set to 0 there.")
   }
 
   LS.df = data.frame(LS = unique(flux_output$Metabolite))
@@ -356,7 +388,10 @@ METAFlux_convert_OrganChat <- function(cell.types,
   }
 
   rownames(LS.df) = LS.df$LS
-  LS.df = LS.df[ , 2:ncol(LS.df)]
+  LS.df = LS.df[ , 2:ncol(LS.df), drop = FALSE]
+  if(missing){
+    LS.df[is.na(LS.df)] = 0
+  }
 
   return(LS.df)
 }

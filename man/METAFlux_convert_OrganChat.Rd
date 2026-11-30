@@ -7,8 +7,8 @@
 METAFlux_convert_OrganChat(
   cell.types,
   flux,
-  METAFlux_lookup = METAFlux_lookup,
-  hmdb_dictionary = OrganChatDB_hmdb_dictionary
+  METAFlux_lookup = OrganChat::METAFlux_lookup,
+  hmdb_dictionary = OrganChat::OrganChatDB_hmdb_dictionary
 )
 }
 \arguments{
@@ -16,14 +16,17 @@ METAFlux_convert_OrganChat(
 
 \item{flux}{the processed and reformated METAFlux output table}
 
-\item{METAFlux_lookup}{use the METAFlux_lookup database to match the reaction ID.}
+\item{METAFlux_lookup}{use the METAFlux_lookup database to match the reaction ID; the copy shipped with
+the package (\code{METAFlux_lookup}) by default.}
 
-\item{hmdb_dictionary}{OrganChat-provided database matching "metabolite name" and the HMDB ID.}
+\item{hmdb_dictionary}{OrganChat-provided database matching "metabolite name" and the HMDB ID;
+\code{OrganChatDB_hmdb_dictionary}, shipped with the package, by default.}
 }
 \value{
 a data frame
 }
 \description{
 Match the ReactionID (Metabolite name) to the HMDB ID, construct the data frame (row--metabolites (LS), col--clusters) that is ready
-to be stored under "OrganChat object - LSdata - organ".
+to be stored under "OrganChat object - LSdata - organ". A reaction matched to the same HMDB ID more than once
+(through several names in \code{METAFlux_lookup} or \code{hmdb_dictionary}) is counted once.
 }

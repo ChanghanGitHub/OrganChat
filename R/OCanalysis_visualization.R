@@ -2,7 +2,7 @@
 #' @description
 #' Select the preferred pathways from a data.frame, based on user-select preference and LS type.
 #' @param df a data frame of LS-T pathways
-#' @param pref a char indicating the preference when selecting the pathways, the input should be one of the following: "chatP", "LS", "Receptor", "TF", "Target"
+#' @param pref a char indicating the preference when selecting the pathways, the input should be one of the following: "chatP", "LS", "Receptor", "SE", "Target"
 #' The default value is "LS", meaning OrganChat will try to cover as many LS as possible, by selecting one LS-T pathway of each LS (ranked by the communication probability) until reaching the limit n.path.
 #' If the input is "chatP", then OrganChat will select the top n.path LS-T pathways based on the communication probability.
 #' @param category use this parameter to select the types of LS. The input should be one of the following: "All", "hormone_peptide", "cytokines", "hormone_nonpeptide", "metabolite".
@@ -19,9 +19,11 @@ select_paths <- function(df,
                          pref = "LS",
                          category = "All",
                          n.path = 20){
+  df = .oc_se_compat(df)
+  if(identical(pref, "TF")){ pref = "SE" }
 
   # check input 'pref'
-  if( !(pref %in% c("chatP", "LS", "Receptor", "TF", "Target")) == TRUE ){
+  if( !(pref %in% c("chatP", "LS", "Receptor", "SE", "Target")) == TRUE ){
     message("The input 'pref' is invalid, set it to 'LS'.")
     pref = "LS"
   }
@@ -29,7 +31,7 @@ select_paths <- function(df,
   # check input 'category'
   if( !(category %in% c("All", "hormone_peptide", "cytokines", "hormone_nonpeptide", "metabolite")) == TRUE ){
     message("The input 'category' is invalid, set it to 'All'.")
-    pref = "All"
+    category = "All"
   }
 
   if( category != "All"){
@@ -85,7 +87,7 @@ select_paths <- function(df,
           dplyr::arrange(-chatP) -> df.1
         df.s = df.1[ c(1:n.path), ]
       }else{
-        while (p>=r & p>0) {
+        while (p>=r & p>0 & r>0) {
           df.1 %>%
             group_by(select) %>%
             dplyr::arrange(-chatP) %>%
@@ -115,7 +117,8 @@ select_paths <- function(df,
 
     }
   }
-  return(df.s[ , 1:ncol(df.s)-1])
+  # remove the column 'select' added above
+  return(df.s[ , colnames(df.s) != "select"])
 }
 
 
@@ -124,19 +127,19 @@ select_paths <- function(df,
 #' River plot of the selected pathways from a data.frame (using ggplot), based on user-select preference and LS type.
 #'
 #' @param df a data frame of LS-T pathways from OrganChat object
-#' @param pref a char indicating the preference when selecting the pathways, the input should be one of the following: "chatP", "LS", "Receptor", "TF", "Target"
+#' @param pref a char indicating the preference when selecting the pathways, the input should be one of the following: "chatP", "LS", "Receptor", "SE", "Target"
 #' The default value is "LS", meaning OrganChat will try to cover as many LS as possible, by selecting one LS-T pathway of each LS (ranked by the communication probability) until reaching the limit n.path.
 #' If the input is "chatP", then OrganChat will select the top n.path LS-T pathways based on the communication probability.
 #' @param category use this parameter to select the types of LS. The input should be one of the following: "All", "hormone_peptide", "cytokines", "hormone_nonpeptide", "metabolite".
 #' The default value is "All", meaning all the LS will be included.
 #' @param n.path total number pathways to plot, the default value is 20.
-#' @param text.color the default value is TRUE.
+#' @param text.color TRUE (default) draws the flows with \code{geom_flow()}, FALSE with \code{geom_flow(stat = "alluvium")}. Labels and box outlines are always black.
 #' @param LS_name a boolean value to specify if the metabolite name is used, the default value is TRUE. Otherwise the HMDB ID will be presented.
 #' @param width argument of the geom_stratum function, the default value is 1/3.
 #' @param size argument of the geom_stratum function, the default value is 0.1.
 #' @param expand argument of the scale_x_discrete function, the default value is c(.01, .05).
 #' @param type argument of the scale_fill_continuous function, the default value is "viridis".
-#' @param palette argument of the scale_color_distiller function, the default value is "RdPu".
+#' @param palette no longer used (the box outlines are black); kept so that older calls still run.
 #'
 #' @importFrom reshape2 melt
 #' @import ggalluvial
@@ -157,17 +160,19 @@ OC_riverplot <- function(df,
                          expand = c(.01, .05),
                          type = "viridis",
                          palette = "RdPu"){
+  df = .oc_se_compat(df)
+  if(identical(pref, "TF")){ pref = "SE" }
 
   df.plot <- select_paths(df, pref, category, n.path)
 
   df_long_1 <- melt(df.plot, id = c("Path", "LS_name",
                                     "Sender.group", "Receiver.group",
-                                    "LS.value", "Receptor.value", "TF.value", "Target.value", "chatP"),
-                    measure.vars = c("LS", "Receptor", "TF", "Target"),
+                                    "LS.value", "Receptor.value", "SE.value", "Target.value", "chatP"),
+                    measure.vars = c("LS", "Receptor", "SE", "Target"),
                     variable.name = "Role", value.name = "Name")
 
   df_long_2 <- melt(df.plot, id = c("Path", "LS_name", "Sender.group", "chatP"),
-                    measure.vars = c( "LS.value", "Receptor.value", "TF.value", "Target.value"),
+                    measure.vars = c( "LS.value", "Receptor.value", "SE.value", "Target.value"),
                     variable.name = "Role.value", value.name = "Expression")
 
   df_long <- df_long_1[ , c("Path", "LS_name", "Sender.group", "Receiver.group", "chatP", "Role", "Name")]
@@ -197,22 +202,23 @@ OC_riverplot <- function(df,
   # adapted ggplot function
   if(text.color == TRUE){
     ggplot(df_long,
-           aes(x = Role, stratum = Name, alluvium = Path, color = Expression)) +
+           aes(x = Role, stratum = Name, alluvium = Path)) +
       geom_flow(aes(fill = chatP)) +
-      geom_stratum(width = width, size = size) +
-      geom_text(stat = "stratum", aes(label = after_stat(stratum))) +
-      scale_x_discrete(limits = c("LS", "Receptor", "TF", "Target"), expand = expand) +
+      geom_stratum(width = width, size = size, colour = "black") +
+      geom_text(stat = "stratum", aes(label = after_stat(stratum)), colour = "black") +
+      scale_x_discrete(limits = c("LS", "Receptor", "SE", "Target"), expand = expand) +
       scale_fill_continuous(type = type) +
-      scale_color_distiller(palette = palette) +
+      labs(fill = "Sig. Prob.") +
       theme_minimal()
   }else{
     ggplot(df_long,
            aes(x = Role, stratum = Name, alluvium = Path)) +
       scale_fill_continuous(type = type) +
       geom_flow(stat = "alluvium", aes(fill = chatP)) +
-      geom_stratum(width = width, size = size) +
-      geom_text(stat = "stratum", aes(label = after_stat(stratum))) +
-      scale_x_discrete(limits = c("LS", "Receptor", "TF", "Target"), expand = expand) +
+      geom_stratum(width = width, size = size, colour = "black") +
+      geom_text(stat = "stratum", aes(label = after_stat(stratum)), colour = "black") +
+      scale_x_discrete(limits = c("LS", "Receptor", "SE", "Target"), expand = expand) +
+      labs(fill = "Sig. Prob.") +
       theme_minimal()
   }
 }
@@ -240,6 +246,8 @@ OC_singledir_netanalysis <- function(object,
                                      dir,
                                      chatP_cutoff = NULL,
                                      category = "All"){
+  object = .oc_se_compat(object)
+  if(!missing(net)){ net = .oc_se_compat(net) }
   # check the input 'dir'
   if( !dir %in% c("forward", "backward", "self_organ1", "self_organ2") | is.null(dir)){
     stop("The input 'dir' should be one of the following:
@@ -282,7 +290,7 @@ OC_singledir_netanalysis <- function(object,
 
     df.path <- net[[j]] # for specific cluster-cluster network table
 
-    if( nrow(df.path)==0){
+    if( is.null(dim(df.path)) || nrow(df.path)==0 ){
       ave.weight <- c(ave.weight, 0)
       total.counts <- c(total.counts, 0)
       total.chatP <- c(total.chatP, 0)
@@ -388,6 +396,8 @@ OC_chorddiagram <- function(object,
                             title.adj = 0.5,
                             label.cex = 0.75,
                             circle.margin = 0.5){
+  object = .oc_se_compat(object)
+  if(!missing(net)){ net = .oc_se_compat(net) }
 
 
   # check the input 'dir'
@@ -513,6 +523,8 @@ OC_bubbleheatmap <- function(object,
                              category = "All",
                              size = "ave.weight",
                              color = "total.chatP"){
+  object = .oc_se_compat(object)
+  if(!missing(net)){ net = .oc_se_compat(net) }
 
   # check the input 'dir'
   if( !dir %in% c("forward", "backward", "self_organ1", "self_organ2") | is.null(dir)){
@@ -523,7 +535,7 @@ OC_bubbleheatmap <- function(object,
   # check input 'category'
   if( !(category %in% c("All", "hormone_peptide", "cytokines", "hormone_nonpeptide", "metabolite")) == TRUE ){
     message("The input 'category' is invalid, set it to 'All'.")
-    pref = "All"
+    category = "All"
   }
 
   if( length(net)>0 ){ # the results for this direction is not empty
@@ -544,7 +556,7 @@ OC_bubbleheatmap <- function(object,
   }
 
   indexname <- c("ave.weight", "total.counts", "total.chatP", "ave.sd")
-  legendtitle <- c("Ave. sig. prob.", "Total path", "Total sig. prob.", "Ave. bootstrap sd")
+  legendtitle <- c("Ave. Sig. Prob.", "Total path", "Total Sig. Prob.", "Ave. bootstrap sd")
   size.name <- legendtitle[which(indexname == size)]
   color.name <- legendtitle[which(indexname == color)]
 
@@ -581,21 +593,22 @@ OC_bubbleheatmap <- function(object,
 #' @export
 #'
 constrcuct_EdgeNode_df <- function(df){
+  df = .oc_se_compat(df)
 
   # find the names corresponding to the Metabolite ID
   df$LS <- df$LS_name
 
   # check if there are duplicated genes
   R.list = unique(df$Receptor)
-  TF.list = unique(df$TF)
+  SE.list = unique(df$SE)
   T.list =unique(df$Target)
 
-  All.list = unique( c(R.list, TF.list, T.list) )
+  All.list = unique( c(R.list, SE.list, T.list) )
   A.matrix = matrix(0, length(All.list), 3)
   rownames(A.matrix) = All.list
 
   A.matrix[ rownames(A.matrix) %in% R.list, 1] = 1
-  A.matrix[ rownames(A.matrix) %in% TF.list, 2] = 1
+  A.matrix[ rownames(A.matrix) %in% SE.list, 2] = 1
   A.matrix[ rownames(A.matrix) %in% T.list, 3] = 1
 
   for (i in 1:length(All.list)) {
@@ -606,7 +619,7 @@ constrcuct_EdgeNode_df <- function(df){
       }
       # check TF
       if( A.matrix[i, 2]==1 ){
-        df$TF[df$TF == rownames(A.matrix)[i]] = paste0(df$TF[df$TF == rownames(A.matrix)[i]], "**")
+        df$SE[df$SE == rownames(A.matrix)[i]] = paste0(df$SE[df$SE == rownames(A.matrix)[i]], "**")
       }
       # check target
       if( A.matrix[i, 3]==1 ){
@@ -628,9 +641,9 @@ constrcuct_EdgeNode_df <- function(df){
   df.node2$role = "Receptor"
   df.node2 = df.node2[ , c("nodeID", "role", "size", "group")]
 
-  df.node3 = df[ , c("TF", "Receiver.group", "TF.value")]
+  df.node3 = df[ , c("SE", "Receiver.group", "SE.value")]
   colnames(df.node3) = c("nodeID", "group", "size")
-  df.node3$role = "TF"
+  df.node3$role = "SE"
   df.node3 = df.node3[ , c("nodeID", "role", "size", "group")]
 
   df.node4 = df[ , c("Target", "Receiver.group", "Target.value")]
@@ -645,9 +658,9 @@ constrcuct_EdgeNode_df <- function(df){
   # construct edge data frame
   df.edge1 = df[ , c("LS", "Receptor", "chatP_layer1")]
   colnames(df.edge1) = c("from", "to", "value")
-  df.edge2 = df[ , c("Receptor", "TF", "chatP_layer2")]
+  df.edge2 = df[ , c("Receptor", "SE", "chatP_layer2")]
   colnames(df.edge2) = c("from", "to", "value")
-  df.edge3 = df[ , c("TF", "Target", "chatP_layer3")]
+  df.edge3 = df[ , c("SE", "Target", "chatP_layer3")]
   colnames(df.edge3) = c("from", "to", "value")
 
   df.edge = rbind(df.edge1, df.edge2, df.edge3)
@@ -689,6 +702,7 @@ constrcuct_EdgeNode_df <- function(df){
 construct_Network_df <- function(df,
                                  category = "All",
                                  restrict.by = "Both"){
+  df = .oc_se_compat(df)
 
   if(nrow(df)==0){ stop('No inferred pathway found!') }
 
@@ -701,7 +715,7 @@ construct_Network_df <- function(df,
   # check input 'category'
   if( !(category %in% c("All", "hormone_peptide", "cytokines", "hormone_nonpeptide", "metabolite")) == TRUE ){
     message("The input 'category' is invalid, set it to 'All'.")
-    pref = "All"
+    category = "All"
   }
 
   if( category != "All"){
@@ -797,6 +811,7 @@ construct_Network_df <- function(df,
 #' @export
 #'
 construct_MTmaxflow_df <- function(df){
+  df = .oc_se_compat(df)
   # construct the network data frame
   df.list <- construct_Network_df(df, category = "All", restrict.by = "Both")
 
@@ -824,7 +839,7 @@ construct_MTmaxflow_df <- function(df){
 
     d = df.list[[i]]$edge[ , c("from", "to", "value")]
     g = graph_from_data_frame(d, directed = TRUE, vertices = NULL)
-    max.flow <- c(max.flow, max_flow(g, x.from, x.to, E(g)$value)$value)
+    max.flow <- c(max.flow, igraph::max_flow(g, x.from, x.to, E(g)$value)$value)
 
   }
 
@@ -868,6 +883,7 @@ network_treeplot <- function(df,
                              vertex.label.cex=0.65,
                              vertex.label.dist=0,
                              vertex.label.degree=0){
+  df = .oc_se_compat(df)
 
   links <- data.frame( source=df[[1]]$edge$from,
                        target=df[[1]]$edge$to,
@@ -879,7 +895,7 @@ network_treeplot <- function(df,
 
   net.plot <- graph_from_data_frame(d=links, vertices=nodes, directed=T)
   net.plot$layout <- igraph::layout_as_tree
-  igraph::V(net.plot)$carac <- factor(igraph::V(net.plot)$carac, levels = c("LS", "Receptor", "TF", "Target"))
+  igraph::V(net.plot)$carac <- factor(igraph::V(net.plot)$carac, levels = c("LS", "Receptor", "SE", "Target"))
 
   # Make a palette of 4 colors
   coul  <- brewer.pal(4, "Set1")
@@ -941,6 +957,7 @@ components_rosediagram <- function(df,
                                    r.axis.inside = TRUE,
                                    legend.position="left",
                                    grid.width = 0.6){
+  df = .oc_se_compat(df)
 
   if( is.null(df) | nrow(df)==0){
     stop("The input data frame cannot be empty!")
@@ -949,7 +966,7 @@ components_rosediagram <- function(df,
   # check input 'category'
   if( !(category %in% c("All", "hormone_peptide", "cytokines", "hormone_nonpeptide", "metabolite")) == TRUE ){
     message("The input 'category' is invalid, set it to 'All'.")
-    pref = "All"
+    category = "All"
   }
 
   if( category != "All"){
@@ -960,7 +977,7 @@ components_rosediagram <- function(df,
   # find the names corresponding to the LS ID
   df$LS <- df$LS_name
 
-  Role = c("LS", "Receptor", "TF", "Target")
+  Role = c("LS", "Receptor", "SE", "Target")
 
   outflow_df = data.frame(Name = as.character(), chatP_sum = as.numeric(), Role = as.character())
   inflow_df = data.frame(Name = as.character(), chatP_sum = as.numeric(), Role = as.character())
@@ -995,8 +1012,8 @@ components_rosediagram <- function(df,
 
   }
 
-  outflow_df$Role = factor(outflow_df$Role, levels = c("LS", "Receptor", "TF", "Target"))
-  inflow_df$Role = factor(inflow_df$Role, levels = c("LS", "Receptor", "TF", "Target"))
+  outflow_df$Role = factor(outflow_df$Role, levels = c("LS", "Receptor", "SE", "Target"))
+  inflow_df$Role = factor(inflow_df$Role, levels = c("LS", "Receptor", "SE", "Target"))
 
   outflow_df <- outflow_df %>%
     group_by(Role) %>%

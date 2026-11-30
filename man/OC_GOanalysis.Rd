@@ -30,7 +30,7 @@ OC_GOanalysis(
 
 \item{LS}{selected LS to be included in the GO analysis. The default value is NULL, meaning all will be used.}
 
-\item{layer}{specify which of these will be included: "Receptor", "TF", or "Target". The default value is NULL, meaning all will be used.}
+\item{layer}{specify which of these will be included: "Receptor", "SE", or "Target". The default value is NULL, meaning all will be used.}
 
 \item{organism}{the species used in the analysis. The default value is "mmusculus".}
 

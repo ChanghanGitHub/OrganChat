@@ -17,7 +17,9 @@ merge_metabolite.bygroup(
 
 \item{metabolitedata.list}{a list of metabolite data (average amount/flux for each cluster) for two organs}
 
-\item{scale.max}{the maximum value used to scale the data, which is 10 by default. No scaling will be performed if the input is NULL.}
+\item{scale.max}{the maximum value used to scale the data, which is 10 by default. No scaling will be performed if the input is NULL.
+The two organs are scaled together. For flux data, the release (positive values) and the uptake (negative values)
+are scaled by their own maximum; for amount data, all values are scaled by the maximum absolute value.}
 
 \item{type}{for metabolite data, OrganChat accepts two types of measurements, "amount" and "flux". The default type is "amount",
 which means the data should be non-negative values. The "flux" data may have both negative (uptake) and positive (release) values.}

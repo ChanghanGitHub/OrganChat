@@ -22,13 +22,14 @@ MO_merge_metabolite.bygroup(
 \item{type}{for metabolite data, OrganChat accepts two types of measurements, "amount" and "flux". The default type is "amount",
 which means the data should be non-negative values. The "flux" data may have both negative (uptake) and positive (release) values.}
 
-\item{scale.max}{the maximum value used to scale the data, which is 10 by default. No scaling will be performed if the input is NULL.}
+\item{scale.max}{the maximum value used to scale the data, which is 10 by default. No scaling will be performed if the input is NULL.
+All organs in both conditions are scaled together (see merge_metabolite.bygroup).}
 }
 \value{
 an OrganChat object
 }
 \description{
-If the metabolite amount/flux data for both organs are ready, and are not calculated using th cal_scMeta.bygroup function,
+If the metabolite amount/flux data for both organs are ready, and are not calculated using the cal_scMeta.bygroup function,
 they can still be integrated into the OrganChat object using this function for comparison analysis of two conditions.
 This is usually because when single-cell metabolite data is unavailable, then the metabolite flux data can be inferred via METAFlux using OrganChat built-in modules.
 Note the metabolites are only considered as the LS, the outputs will be stored in "Object - LSdata - organ".

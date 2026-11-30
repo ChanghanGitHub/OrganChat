@@ -2,22 +2,39 @@
 % Please edit documentation in R/OrganChat_analysis.R
 \name{cal_singlechat_bootstrap}
 \alias{cal_singlechat_bootstrap}
-\title{Perform the bootstrap test ((individual LS-T pathway))}
+\title{Bootstrap of each receiver component, per cell group (eCDF scale)}
 \usage{
-cal_singlechat_bootstrap(object, R = 5, dir = NULL, CI = 0.95)
+cal_singlechat_bootstrap(
+  object,
+  R = 1000,
+  dir = NULL,
+  CI = 0.95,
+  seed = NULL,
+  ties.method = "average",
+  ecdf.type = "plain"
+)
 }
 \arguments{
 \item{object}{an OrganChat object}
 
-\item{R}{the number of bootstrap testing to perfomr, the default value is 5.}
+\item{R}{the number of bootstrap replicates, 1000 by default.}
 
 \item{dir}{the direction of comunication to analyze, The input should be one of the following: 'forward', 'backward', 'self_organ1', or 'self_organ2'.}
 
-\item{CI}{value of confidence interval, CI = 0.95 by default.}
+\item{CI}{the confidence level of the bootstrap interval, 0.95 by default.}
+
+\item{seed}{an integer seed, NULL by default.}
+
+\item{ties.method}{tie handling of the ranks, "average" by default (see argsort_expr).}
+
+\item{ecdf.type}{the eCDF convention, "plain" by default (see ecdf_expr).}
 }
 \value{
-a list
+a list of two data frames: bootstrap_sd (the bootstrap sd of each gene in each group) and bootstrap_CI
+(1 if the lower bound of the bootstrap interval is above the mean eCDF of the gene in the whole organ, 0 otherwise).
 }
 \description{
-Perform the bootstrap test and calculated the standard deviation for an individual LS-T pathway stored under "object - net".
+For the receiver organ of the direction, the cells of each cell group are resampled R times and the mean eCDF
+of each receptor, SE and target in object@net0 is recalculated. The draws are the same as in cal_netchat_bootstrap
+with the same seed.
 }
