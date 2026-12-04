@@ -31,7 +31,8 @@ Suggests:
     knitr,
     rmarkdown,
     roxygen2,
-    testthat (>= 3.0.0)
+    testthat (>= 3.0.0),
+    RANN
 URL: https://github.com/ChanghanGitHub/OrganChat
 BugReports: https://github.com/ChanghanGitHub/OrganChat/issues
 VignetteBuilder: knitr

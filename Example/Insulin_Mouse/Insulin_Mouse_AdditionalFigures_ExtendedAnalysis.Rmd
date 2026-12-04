@@ -1,0 +1,382 @@
+---
+title: "Insulin_Mouse_AdditionalFigures_ExtendedAnalysis"
+author: "Changhan He"
+output: html_document
+date: "`r Sys.Date()`"
+---
+
+Figures of the extended Liver - Skin and Liver - Adipose analysis (young vs old), from the objects and tables saved by `ValidationData_ExtendedAnalysis_LiverSkin_v4.Rmd` and `ValidationData_ExtendedAnalysis_LiverAdipose_v4.Rmd`.
+
+```{r}
+library(OrganChat)   # also attaches Seurat, readr, dplyr, forcats
+```
+
+
+# Load required data
+
+Please set your paths below. 
+```{r}
+data.path = "your.data.path"
+output.dir = "your.output.path"
+```
+
+
+# Visualizations
+
+Load the objects: Liver to Skin/Adipose (Targets: top 30 markers of each group in every condition). T
+```{r}
+file.LiSk = paste0(data.path, "CAOC_ExtendedAnalysis_LiverSkin_v4.rds")
+if (!file.exists(file.LiSk)) file.LiSk = paste0(data.path, "CAOC_ExtendedAnalysis_LiverSkin_v4")
+file.LiAd = paste0(data.path, "CAOC_ExtendedAnalysis_LiverAdipose_v4.rds")
+if (!file.exists(file.LiAd)) file.LiAd = paste0(data.path, "CAOC_ExtendedAnalysis_LiverAdipose_v4.rds")
+c(file.LiSk, file.LiAd)
+
+CAOC_LiSk = readRDS(file.LiSk)
+CAOC_LiAd = readRDS(file.LiAd)
+```
+
+# Visualizations
+
+chord diagram (both conditions side by side)
+```{r}
+select_chatP_cutoff = 0.75
+
+# pdf(paste0(output.dir, "CAOC_chorddiagram_YO_LiSk_forward_AllSignals_totalcounts_", select_chatP_cutoff,".pdf"), width=8, height = 12)
+CAOC_chorddiagram(object = CAOC_LiSk,
+                  dir = "forward",
+                  category = "All",
+                  style = "total.counts",
+                  chatP_cutoff = select_chatP_cutoff)
+
+# pdf(paste0(output.dir, "CAOC_chorddiagram_YO_LiAd_forward_AllSignals_totalcounts_", select_chatP_cutoff,".pdf"), width=8, height = 12)
+CAOC_chorddiagram(object = CAOC_LiAd,
+                  dir = "forward",
+                  category = "All",
+                  style = "total.counts",
+                  chatP_cutoff = select_chatP_cutoff)
+
+# pdf(paste0(output.dir, "CAOC_chorddiagram_YO_LiSk_forward_metabolite_totalcounts_", select_chatP_cutoff,".pdf"), width=8, height = 12)
+CAOC_chorddiagram(object = CAOC_LiSk,
+                  dir = "forward",
+                  category = "metabolite",
+                  style = "total.counts",
+                  chatP_cutoff = select_chatP_cutoff)
+
+# pdf(paste0(output.dir, "CAOC_chorddiagram_YO_LiAd_forward_metabolite_totalcounts_", select_chatP_cutoff,".pdf"), width=8, height = 12)
+CAOC_chorddiagram(object = CAOC_LiAd,
+                  dir = "forward",
+                  category = "metabolite",
+                  style = "total.counts",
+                  chatP_cutoff = select_chatP_cutoff)
+
+# cytokines
+# pdf(paste0(output.dir, "CAOC_chorddiagram_YO_LiSk_forward_cytokines_totalcounts_", select_chatP_cutoff,".pdf"), width=8, height = 12)
+CAOC_chorddiagram(object = CAOC_LiSk,
+                  dir = "forward",
+                  category = "cytokines",
+                  style = "total.counts",
+                  chatP_cutoff = select_chatP_cutoff)
+
+# pdf(paste0(output.dir, "CAOC_chorddiagram_YO_LiAd_forward_cytokines_totalcounts_", select_chatP_cutoff,".pdf"), width=8, height = 12)
+CAOC_chorddiagram(object = CAOC_LiAd,
+                  dir = "forward",
+                  category = "cytokines",
+                  style = "total.counts",
+                  chatP_cutoff = select_chatP_cutoff)
+
+# hormone_peptide
+# pdf(paste0(output.dir, "CAOC_chorddiagram_YO_LiSk_forward_hormone_peptide_totalcounts_", select_chatP_cutoff,".pdf"), width=8, height = 12)
+CAOC_chorddiagram(object = CAOC_LiSk,
+                  dir = "forward",
+                  category = "hormone_peptide",
+                  style = "total.counts",
+                  chatP_cutoff = select_chatP_cutoff)
+
+# pdf(paste0(output.dir, "CAOC_chorddiagram_YO_LiAd_forward_hormone_peptide_totalcounts_", select_chatP_cutoff,".pdf"), width=8, height = 12)
+CAOC_chorddiagram(object = CAOC_LiAd,
+                  dir = "forward",
+                  category = "hormone_peptide",
+                  style = "total.counts",
+                  chatP_cutoff = select_chatP_cutoff)
+
+# dev.off(); dev.off(); dev.off(); dev.off()
+# dev.off(); dev.off(); dev.off(); dev.off()
+
+```
+
+
+
+river plots: Liver (EC) -> Skin (Sebaceous gland) and Liver (zone 2) -> Adipose (Mesenchymal progenitors), young and old
+```{r}
+# LiSk
+df.plot = CAOC_LiSk@net$young$forward$`EC_to_Sebaceous gland`
+# pdf(paste0(output.dir, "CAOC_riverplot_YO_LiSk_young_forward_EC_to_Sebaceous.pdf"), width = 12, height = 6)
+OC_riverplot(df = df.plot,
+             pref = "LS",
+             category = "All",
+             n.path = 15,
+             text.color = FALSE,
+             LS_name = TRUE)
+
+df.plot = CAOC_LiSk@net$old$forward$`EC_to_Sebaceous gland`
+# pdf(paste0(output.dir, "CAOC_riverplot_YO_LiSk_old_forward_EC_to_Sebaceous.pdf"), width = 12, height = 6)
+OC_riverplot(df = df.plot,
+             pref = "LS",
+             category = "All",
+             n.path = 15,
+             text.color = FALSE,
+             LS_name = TRUE)
+
+# LiAd
+df.plot = CAOC_LiAd@net$young$forward$`zone 2_to_Mesenchymal progenitors`
+# pdf(paste0(output.dir, "CAOC_riverplot_YO_LiAd_young_forward_zone2_to_Mesenchymal.pdf"), width = 12, height = 6)
+OC_riverplot(df = df.plot,
+             pref = "LS",
+             category = "All",
+             n.path = 15,
+             text.color = FALSE,
+             LS_name = TRUE)
+
+df.plot = CAOC_LiAd@net$old$forward$`zone 2_to_Mesenchymal progenitors`
+# pdf(paste0(output.dir, "CAOC_riverplot_YO_LiAd_old_forward_zone2_to_Mesenchymal.pdf"), width = 12, height = 6)
+OC_riverplot(df = df.plot,
+             pref = "LS",
+             category = "All",
+             n.path = 15,
+             text.color = FALSE,
+             LS_name = TRUE)
+
+# dev.off()
+# dev.off()
+# dev.off()
+# dev.off()
+```
+
+bubble heat maps: Liver -> Skin and Liver -> Adipose, communication probability > 0.5
+```{r}
+heatmap_chatP_cutoff = 0.75
+# All signals
+# pdf(paste0(output.dir, "CAOC_bubleheatmap_YO_LiSk_forward_AllSignals_chatP_", heatmap_chatP_cutoff,".pdf"), width = 12, height = 6)
+CAOC_bubbleheatmap(object = CAOC_LiSk,
+                  dir = "forward",
+                  category = "All",
+                  chatP_cutoff = heatmap_chatP_cutoff,
+                  size = "total.counts",
+                  color = "ave.weight")
+
+# pdf(paste0(output.dir, "CAOC_bubleheatmap_YO_LiAd_forward_AllSignals_chatP_", heatmap_chatP_cutoff,".pdf"), width = 12, height = 6)
+CAOC_bubbleheatmap(object = CAOC_LiAd,
+                  dir = "forward",
+                  category = "All",
+                  chatP_cutoff = heatmap_chatP_cutoff,
+                  size = "total.counts",
+                  color = "ave.weight")
+
+# metabolite
+# pdf(paste0(output.dir, "CAOC_bubleheatmap_YO_LiSk_forward_metabolite_chatP_", heatmap_chatP_cutoff,".pdf"), width = 12, height = 6)
+CAOC_bubbleheatmap(object = CAOC_LiSk,
+                  dir = "forward",
+                  category = "metabolite",
+                  chatP_cutoff = heatmap_chatP_cutoff,
+                  size = "total.counts",
+                  color = "ave.weight")
+
+# pdf(paste0(output.dir, "CAOC_bubleheatmap_YO_LiAd_forward_metabolite_chatP_", heatmap_chatP_cutoff,".pdf"), width = 12, height = 6)
+CAOC_bubbleheatmap(object = CAOC_LiAd,
+                  dir = "forward",
+                  category = "metabolite",
+                  chatP_cutoff = heatmap_chatP_cutoff,
+                  size = "total.counts",
+                  color = "ave.weight")
+
+# cytokines
+# pdf(paste0(output.dir, "CAOC_bubleheatmap_YO_LiSk_forward_cytokines_chatP_", heatmap_chatP_cutoff,".pdf"), width = 12, height = 6)
+CAOC_bubbleheatmap(object = CAOC_LiSk,
+                  dir = "forward",
+                  category = "cytokines",
+                  chatP_cutoff = heatmap_chatP_cutoff,
+                  size = "total.counts",
+                  color = "ave.weight")
+
+# pdf(paste0(output.dir, "CAOC_bubleheatmap_YO_LiAd_forward_cytokines_chatP_", heatmap_chatP_cutoff,".pdf"), width = 12, height = 6)
+CAOC_bubbleheatmap(object = CAOC_LiAd,
+                  dir = "forward",
+                  category = "cytokines",
+                  chatP_cutoff = heatmap_chatP_cutoff,
+                  size = "total.counts",
+                  color = "ave.weight")
+
+# hormone_nonpeptide
+# pdf(paste0(output.dir, "CAOC_bubleheatmap_YO_LiSk_forward_hormone_nonpeptide_chatP_", heatmap_chatP_cutoff,".pdf"), width = 12, height = 6)
+CAOC_bubbleheatmap(object = CAOC_LiSk,
+                  dir = "forward",
+                  category = "hormone_nonpeptide",
+                  chatP_cutoff = heatmap_chatP_cutoff,
+                  size = "total.counts",
+                  color = "ave.weight")
+
+# pdf(paste0(output.dir, "CAOC_bubleheatmap_YO_LiAd_forward_hormone_nonpeptide_chatP_", heatmap_chatP_cutoff,".pdf"), width = 12, height = 6)
+CAOC_bubbleheatmap(object = CAOC_LiAd,
+                  dir = "forward",
+                  category = "hormone_nonpeptide",
+                  chatP_cutoff = heatmap_chatP_cutoff,
+                  size = "total.counts",
+                  color = "ave.weight")
+
+# hormone_peptide
+# pdf(paste0(output.dir, "CAOC_bubleheatmap_YO_LiSk_forward_hormone_peptide_chatP_", heatmap_chatP_cutoff,".pdf"), width = 12, height = 6)
+CAOC_bubbleheatmap(object = CAOC_LiSk,
+                  dir = "forward",
+                  category = "hormone_peptide",
+                  chatP_cutoff = heatmap_chatP_cutoff,
+                  size = "total.counts",
+                  color = "ave.weight")
+
+# pdf(paste0(output.dir, "CAOC_bubleheatmap_YO_LiAd_forward_hormone_peptide_chatP_", heatmap_chatP_cutoff,".pdf"), width = 12, height = 6)
+CAOC_bubbleheatmap(object = CAOC_LiAd,
+                  dir = "forward",
+                  category = "hormone_peptide",
+                  chatP_cutoff = heatmap_chatP_cutoff,
+                  size = "total.counts",
+                  color = "ave.weight")
+
+# dev.off(); dev.off(); dev.off(); dev.off()
+# dev.off(); dev.off(); dev.off(); dev.off()
+# dev.off(); dev.off()
+```
+
+
+################################################################################
+
+DEpaths: the pathways selected in the "Pathway filtering" step of the analysis notebooks (v2 tables when they exist)
+```{r}
+file.LiSk = paste0(data.path, "Liver_Skin_YoungOld_v4.csv")
+if (!file.exists(file.LiSk)) file.LiSk = paste0(data.path, "Liver_Skin_YoungOld_v4.csv")
+file.LiAd = paste0(data.path, "Liver_Adipose_YoungOld_v4.csv")
+if (!file.exists(file.LiAd)) file.LiAd = paste0(data.path, "Liver_Adipose_YoungOld_v4.csv")
+
+DEpath_LiSk = read_csv(file.LiSk)
+DEpath_LiAd = read_csv(file.LiAd)
+```
+
+
+For each LS, the pathway with the largest change of communication probability; its row in the DEpath table
+```{r}
+DEpath_LiSk %>%
+    group_by(LS) %>%
+    dplyr::arrange(-abs(chatP.change_YO)) %>% 
+    slice_head(n = 1) %>%
+    ungroup() -> DEpath_LiSk_top1
+
+DEpath_LiAd %>%
+    group_by(LS) %>%
+    dplyr::arrange(-abs(chatP.change_YO)) %>% 
+    slice_head(n = 1) %>%
+    ungroup() -> DEpath_LiAd_top1
+
+df.plot_LiSk = inner_join(CAOC_LiSk@DEpath, DEpath_LiSk_top1[ , c("Path", "Sender.group", "Receiver.group")], 
+                     by = c("Path", "Sender.group", "Receiver.group"))
+
+df.plot_LiAd = inner_join(CAOC_LiAd@DEpath, DEpath_LiAd_top1[ , c("Path", "Sender.group", "Receiver.group")], 
+                     by = c("Path", "Sender.group", "Receiver.group"))
+```
+
+
+
+DI bar plots of these pathways (DI > 0: stronger in young)
+```{r}
+# pdf(paste0(output.dir, "CAOC_DI_barplot_LiSk_aging_targets.pdf"), width = 6, height = 8)
+CAOC_DI_barplot(df = df.plot_LiSk[df.plot_LiSk$Target %in% c("Eln", "Igfbp3", "Serpinf1", "Col5a2", "Dcn"), ],
+                n = 3,
+                axis.text.size = 50)
+# dev.off()
+
+CAOC_DI_barplot(df = df.plot_LiAd,
+                n = 3,
+                axis.text.size = 50)
+
+```
+
+
+# Network roles: young vs old
+
+```{r}
+has.rep.LiSk = !is.null(CAOC_LiSk@options$ecdf.pvalue.conditions)
+has.rep.LiAd = !is.null(CAOC_LiAd@options$ecdf.pvalue.conditions)
+
+CAOC_LiSk = OC_net_centrality(CAOC_LiSk, uncertainty = has.rep.LiSk, verbose = FALSE)
+CAOC_LiAd = OC_net_centrality(CAOC_LiAd, uncertainty = has.rep.LiAd, verbose = FALSE)
+```
+
+Liver - Skin
+```{r}
+# Summary_centrality(CAOC_LiSk, "change.organflow")
+# Summary_centrality(CAOC_LiSk, "change", top = 3)
+OC_centrality_change(CAOC_LiSk)
+OC_centrality_rolechange(CAOC_LiSk)
+```
+
+Liver - Adipose
+```{r, fig.width = 8, fig.height = 6}
+Summary_centrality(CAOC_LiAd, "change.organflow")
+Summary_centrality(CAOC_LiAd, "change", top = 3)
+OC_centrality_change(CAOC_LiAd)
+OC_centrality_rolechange(CAOC_LiAd)
+```
+
+
+# Cell-type-specific pathways: young vs old
+
+Liver - Skin
+```{r, eval = has.rep.LiSk}
+CAOC_LiSk = CAOC_celltype_specificity(CAOC_LiSk, alpha = 0.05, dirs = "forward", verbose = FALSE)
+Summary_specificity(CAOC_LiSk, "summary")
+OC_specificity_heatmap(CAOC_LiSk)
+top.LiSk = Summary_specificity(CAOC_LiSk, "top", condition = "old")
+head(top.LiSk, 5)
+```
+
+```{r, fig.width = 10, fig.height = 4.5, eval = has.rep.LiSk}
+OC_pathway_specificity_plot(CAOC_LiSk, path = top.LiSk$Path[1], receiver.group = top.LiSk$Receiver.group[1], dir = "forward")
+```
+
+Liver - Adipose
+```{r, eval = has.rep.LiAd}
+CAOC_LiAd = CAOC_celltype_specificity(CAOC_LiAd, alpha = 0.05, dirs = "forward", verbose = FALSE)
+Summary_specificity(CAOC_LiAd, "summary")
+OC_specificity_heatmap(CAOC_LiAd)
+top.LiAd = Summary_specificity(CAOC_LiAd, "top", condition = "old")
+head(top.LiAd, 5)
+```
+
+```{r, fig.width = 10, fig.height = 4.5, eval = has.rep.LiAd}
+OC_pathway_specificity_plot(CAOC_LiAd, path = top.LiAd$Path[1], receiver.group = top.LiAd$Receiver.group[1], dir = "forward")
+```
+
+
+```{r}
+x = Summary_specificity(CAOC_LiAd, "table")
+x = x[x$call == "dominant (raw p)" & x$Receiver.group == "Mesenchymal progenitors", ]
+
+unique(x$LS_name)
+```
+
+
+
+HMDB0000148*Slc1a5*Jun*Mmp2
+```{r}
+OC_pathway_specificity_plot(CAOC_LiAd, path = "HMDB0000148*Slc1a5*Jun*Mmp2", receiver.group = "Mesenchymal progenitors")
+# OC_pathway_specificity_plot(CAOC_LiAd, path = "Apob*Cd36*Lrp1*Mmp2", receiver.group = "Mesenchymal progenitors")
+
+# pdf(paste0(output.dir, "CellType_Specific_LiAd_YO_Vtn_aging_targets.pdf"), width = 8, height = 6)
+OC_pathway_specificity_plot(CAOC_LiAd, path = "Vtn*Itgav*Ppia*Mmp2", receiver.group = "Mesenchymal progenitors")
+
+# pdf(paste0(output.dir, "CellType_Specific_LiAd_YO_Guanosine_aging_targets.pdf"), width = 8, height = 6)
+OC_pathway_specificity_plot(CAOC_LiAd, path = "HMDB0000133*Slc29a1*Cd47*Mmp2", receiver.group = "Mesenchymal progenitors")
+
+# dev.off()
+# dev.off()
+```
+
+
+

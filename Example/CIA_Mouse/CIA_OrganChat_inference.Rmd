@@ -1,0 +1,122 @@
+---
+title: "OrganChat inference: five organs in collagen-induced arthritis, Sick vs Healthy"
+subtitle: "Lilja et al. (Cell Rep. Med. 2023), mouse CIA · input of Fig. 5 and Extended Data Fig. 8"
+date: "`r Sys.Date()`"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    theme: united
+params:
+  data.dir: "input"                 # expression data, METAFlux flux and targets
+  output.dir: "OrganChat_output"     # where the OrganChat output is written
+  R: 1000                            # bootstrap replicates
+  K: 0.1                             # Hill function
+  N: 1                               # Hill function
+  seed: 1
+---
+
+```{r setup, include = FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", message = FALSE, warning = FALSE)
+```
+
+# Setup
+
+```{r libraries}
+library(OrganChat)
+
+data.dir <- params$data.dir
+output.dir <- params$output.dir
+dir.create(output.dir, showWarnings = FALSE, recursive = TRUE)
+conditions <- c("Sick", "Healthy")
+```
+
+# 1. Input data
+
+* `Sandra_2023_mouse_filtered.rds`: Seurat object with the normalized scRNA-seq data of the five organs; metadata
+  `organ`, `Type` (cell type) and `condition`.
+* `<organ>_flux_<condition>.csv`: metabolite flux of every cell type, one file per organ and condition (METAFlux
+  output converted by `METAFlux_reformat()` and `METAFlux_convert_OrganChat()`); rows: metabolites (HMDB ID),
+  columns: cell types.
+* `targets_highexpression.csv`: the targets, the 50 upstream regulators of the original study.
+
+```{r data}
+Sandra_2023_RNA <- readRDS(file.path(data.dir, "Sandra_2023_mouse_filtered.rds"))
+table(Sandra_2023_RNA$organ, Sandra_2023_RNA$condition)
+targets <- read_csv(file.path(data.dir, "targets_highexpression.csv"), show_col_types = FALSE)$targets
+length(targets)
+```
+
+Inputs of `create_OrganChat()` for a set of organs (expression matrix, cell type and condition of every cell, per
+organ), and the metabolite flux of one organ in one condition:
+
+```{r helpers}
+get_inputs <- function(organs) {
+  data.list <- list(); idents.list <- list(); conditions.list <- list()
+  for (i in seq_along(organs)) {
+    d <- subset(Sandra_2023_RNA, subset = organ == organs[i])
+    data.list[[i]] <- d@assays$RNA@data
+    Idents(d) <- d@meta.data$Type
+    idents.list[[i]] <- d@active.ident
+    Idents(d) <- d@meta.data$condition
+    conditions.list[[i]] <- d@active.ident
+  }
+  list(data = data.list, idents = idents.list, conditions = conditions.list)
+}
+
+read_flux <- function(organ, condition) {
+  x <- as.data.frame(read_csv(file.path(data.dir, paste0(organ, "_flux_", condition, ".csv")), show_col_types = FALSE))
+  rownames(x) <- x[, 1]
+  x[, -1]
+}
+```
+
+# 2. Comparison analysis of one organ pair
+
+The comparison workflow of OrganChat (Sick vs Healthy) for one organ pair. The order of `organs` sets the
+directions: `forward` = organ 1 → organ 2, `backward` = organ 2 → organ 1.
+
+```{r run-CAOC}
+run_CAOC <- function(organs) {
+  inp <- get_inputs(organs)
+  # 1. OrganChat object with both conditions
+  CAOC <- create_OrganChat(object = inp$data, organs = organs, idents.list = inp$idents,
+                           ComparisonAnalysis = TRUE, conditions = conditions, conditions.list = inp$conditions)
+  # 2. metabolite flux of every cell group (scaled to 0-10, one maximum over both organs and both conditions)
+  CAOC <- CA_merge_metabolite.bygroup(CAOC,
+                                      metabolitedata.list.condition1 = lapply(organs, read_flux, condition = conditions[1]),
+                                      metabolitedata.list.condition2 = lapply(organs, read_flux, condition = conditions[2]),
+                                      type = "flux", scale.max = 10)
+  # 3. expression of every cell group (arithmetic mean, the data are sparse; scaled to 0-10)
+  CAOC <- CA_cal_scRNA.bygroup(CAOC, DB = OrganChatDB_mouse, mean_method = "mean", scale.max = 10)
+  # 4. candidate LS-R-SE-T pathways
+  CAOC <- CA_net0_infer(CAOC, DB = OrganChatDB_mouse, target = targets)
+  # 5. communication probability, bootstrap and eCDF p-values in each condition; a pathway is kept in both
+  #    conditions when it passes the filters (levels of LS, R, SE, T; probability >= 0.2) in at least one
+  CAOC <- CA_net_analysis(CAOC, K = params$K, N = params$N, R = params$R, seed = params$seed,
+                          CA_cutoff_value = c(0, 0.2, 0.2, 0.2), CA_cutoff_chatP = 0.2, CA_cutoff_pval = NULL)
+  # 6. differential pathways between the conditions (DI > 0: stronger in Sick)
+  DEpath_table(object = CAOC)
+}
+```
+
+# 3. All 10 organ pairs
+
+One comparison object per organ pair, with the same seed for every pair.
+
+```{r all-pairs}
+organ.pairs <- combn(c("joint", "muscle", "spleen", "skin", "lung"), 2)
+for (k in seq_len(ncol(organ.pairs))) {
+  organs <- organ.pairs[, k]
+  CAOC <- run_CAOC(organs)
+  saveRDS(CAOC, file.path(output.dir, paste0("CAOC_", organs[1], "_", organs[2], ".rds")))
+  rm(CAOC); invisible(gc())
+}
+list.files(output.dir)
+```
+
+# Session info
+
+```{r session}
+sessionInfo()
+```

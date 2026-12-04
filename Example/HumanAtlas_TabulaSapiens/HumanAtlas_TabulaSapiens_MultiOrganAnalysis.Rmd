@@ -1,0 +1,455 @@
+---
+title: "HumanAtlas_TabulaSapiens_MultiOrganAnalysis"
+author: "Changhan He"
+date: "`r Sys.Date()`"
+output: html_document
+---
+
+```{r, include = FALSE}
+knitr::opts_chunk$set(
+  collapse = TRUE,
+  comment = "#>"
+)
+```
+
+
+Inferring organ-organ communication between Spleen, Small_Intestine, Lymph_Node, Lung, and Vasculature.
+
+```{r setup}
+library(OrganChat)   # also attaches Seurat, readr, forcats, dplyr, data.table
+library(stringr)
+```
+
+# Preparation
+
+Please set your paths to the necessary files below.
+```{r}
+data.path = "your.data.path"     
+output.dir = "your.output.path"
+```
+
+
+Load OCDB: the human OrganChatDB is part of the package
+```{r}
+OrganChatDB <- OrganChatDB_human   # list of the LS-R, R-SE and SE-T layers
+sapply(OrganChatDB, nrow)
+```
+
+Load the Seurat object
+c("Spleen", "Small_Intestine", "Lymph_Node", "Bladder", "Lung", "Vasculature")
+```{r}
+CAOC.organ.list <- c("Spleen", "Small_Intestine", "Lymph_Node", "Lung", "Vasculature")
+
+TS_Data_list <- list()
+
+for (i in 1:length(CAOC.organ.list)) {
+  TS_Data_list[[i]] = readRDS(paste0(data.path, "TS_", CAOC.organ.list[i], "_downsampled.rds")) # set your path load the downsampled data for each organ
+}
+
+names(TS_Data_list) = CAOC.organ.list
+```
+
+
+Marker gene analysis (the result is saved as "humanatlas_markergenes_5organs.csv", also on Zenodo)
+```{r}
+markergenes.list = list()
+
+for (i in 1:length(TS_Data_list)) {
+
+  Data.input = TS_Data_list[[i]]
+
+  # Update the Active Identity
+  Data.input@meta.data$marker_ID = paste0(Data.input@meta.data$Type, "_", Data.input@meta.data$condition)
+  Data.input <- SetIdent(Data.input, value = Data.input$marker_ID)
+
+  Data.input.markers <- FindAllMarkers(Data.input, only.pos = TRUE)
+
+  colnames(Data.input.markers)[6] = "marker_ID"
+  Data.input.markers$cluster = str_split_fixed(Data.input.markers$marker_ID, fixed("_"), n=3)[ , 1]
+  Data.input.markers$condition = str_split_fixed(Data.input.markers$marker_ID, fixed("_"), n=3)[ , 2]
+  Data.input.markers$organ = names(TS_Data_list[i])
+
+  markergenes.list[[i]] = Data.input.markers
+}
+
+markergenes = rbindlist(markergenes.list)
+
+# write_csv(markergenes, paste0(data.path, "humanatlas_markergenes_5organs.csv"))
+```
+
+
+select top 5 markers if each cluster as the targets (from all organs)
+```{r}
+markergenes = read_csv(paste0(data.path, "humanatlas_markergenes_5organs.csv") ) # set your path load the list of marker genes
+
+N = 5
+
+targets = c()
+
+for (i in 1:length(TS_Data_list)) {
+
+  markergenes.organ = markergenes[markergenes$organ == names(TS_Data_list[i]), ]
+  markergenes.organ %>%
+    group_by(marker_ID) %>%
+    dplyr::filter(avg_log2FC > 1) %>%
+    slice_head(n = N) %>%
+    ungroup() -> top.markers
+
+  targets = c(targets, top.markers$gene)
+}
+
+targets = unique(targets)
+```
+
+# Multi-organ organchat (MOOC) analysis
+
+Create data inputs
+```{r}
+data.list = list()
+idents.list = list()
+conditions.list = list()
+
+organs = names(TS_Data_list)
+conditions = c("female", "male")
+
+for (i in 1:length(TS_Data_list)) {
+
+  organ.select = organs[i]
+
+  Data.input_organ <- TS_Data_list[[i]]
+  data.list[[i]] = Data.input_organ@assays$RNA@data
+
+  Idents(Data.input_organ) = Data.input_organ@meta.data$Type
+  idents.list[[i]] = Data.input_organ@active.ident
+
+  Idents(Data.input_organ) = Data.input_organ@meta.data$condition
+  conditions.list[[i]] = Data.input_organ@active.ident
+}
+```
+
+
+Create OC object
+```{r}
+MOOC = create_OrganChat(object = data.list,
+                        organs = organs,
+                        idents.list = idents.list,
+                        ComparisonAnalysis = TRUE,
+                        conditions = conditions,
+                        conditions.list = conditions.list,
+                        assay = NULL,
+                        do.sparse = T)
+```
+
+Integrate the scRNA-seq data
+```{r}
+MOOC = MO_cal_scRNA.bygroup(object = MOOC,
+                            DB = OrganChatDB,
+                            mean_method = NULL,
+                            scale.max = 10)
+```
+
+
+
+Prepare the metabolite flux data
+```{r, include=FALSE}
+setwd("~/Research_2026/OrganChat_Revision/OrganChat_0_1_2_output/HumanAtlas_2022_Science/metaflux/")
+
+organs = MOOC@organs
+
+metalist.1 = list()
+metalist.2 = list()
+
+for (i in 1:length(organs)) {
+  organ.select = organs[i]
+  x = readRDS( paste0(organ.select, "_", conditions[1],".rds") ) # set your path load the metabolite flux data for each organ, condition 1
+  
+  flux <- METAFlux_reformat(flux = x$flux, cell.types = x$groups, exclude = "None",
+                            METAFlux_lookup = METAFlux_lookup, scale.method = "none")
+  metalist.1[[i]] <- METAFlux_convert_OrganChat(cell.types = x$groups, flux = flux,
+                                                METAFlux_lookup = METAFlux_lookup,
+                                                hmdb_dictionary = OrganChatDB_hmdb_dictionary)
+  
+  y = readRDS( paste0(organ.select, "_", conditions[2],".rds")) # set your path load the metabolite flux data for each organ, condition 2
+  flux <- METAFlux_reformat(flux = y$flux, cell.types = y$groups, exclude = "None",
+                            METAFlux_lookup = METAFlux_lookup, scale.method = "none")
+  metalist.2[[i]] <- METAFlux_convert_OrganChat(cell.types = y$groups, flux = flux,
+                                                METAFlux_lookup = METAFlux_lookup,
+                                                hmdb_dictionary = OrganChatDB_hmdb_dictionary)
+}
+```
+
+Integrate the flux data
+```{r}
+MOOC <- MO_merge_metabolite.bygroup(object = MOOC,
+                                    metabolitedata.list.condition1 = metalist.1,
+                                    metabolitedata.list.condition2 = metalist.2,
+                                    type = "flux",
+                                    scale.max = 10)
+```
+
+Pairwise analysis (~2.09 hours with the original version). It runs the comparison workflow (`CA_net0_infer()`, `CA_net_analysis()`) on every pair of organs; the last element of the result is the table of the organ pairs.
+```{r}
+start.time <- Sys.time()
+
+MOOC.net <- MO_pairwise_analysis(object = MOOC,
+                             DB = OrganChatDB,
+                             LS = NULL,
+                             receptor = NULL,
+                             se = NULL,
+                             target = targets,
+                             K = 0.1,
+                             N = 1,
+                             R = 100,
+                             CI = 0.95,
+                             CA_cutoff_value = c(0, 0.2, 0.2, 0.2),
+                             CA_cutoff_chatP = 0.2,
+                             CA_cutoff_sd = NULL,
+                             CA_cutoff_CI = 0,
+                             CA_cutoff_pval = NULL,   # new: e.g. 0.05 keeps pathways with adjusted p <= 0.05 in at least one condition
+                             seed = 1)   # new: each organ is resampled identically in every pair (MOOC_organ_specificity)
+
+end.time <- Sys.time()
+time.taken <- end.time - start.time
+time.taken
+
+MOOC.net[[length(MOOC.net)]]   # the organ pairs
+
+saveRDS(MOOC.net, file = paste0(output.dir, "New_MOOC_net_HumanAtlas.rds"))
+```
+
+
+# Visualization
+category -- "All", "hormone_peptide", "cytokines", "hormone_nonpeptide", "metabolite"
+
+Circle plot: number of LS-T pathways with communication probability > 0.75 between organs.
+```{r}
+# Construct the network
+MOOC.plot <- MO_networkconstruct(object = MOOC,
+                                MO.net.list = MOOC.net,
+                                category = "All",
+                                chatP_cutoff = 0.75)
+
+pdf(paste0(output.dir, "MOOC_All_LS_total_counts_075.pdf"), width=12, height = 8)
+
+MO_networkplot(network.input = MOOC.plot,
+               style = "total.counts",
+               scale.edge.width = 8,
+               scale.vertex.size = 40)
+
+dev.off()
+```
+
+Circle plot: number of metabolite-driven LS-T pathways with communication probability > 0.75 between organs.
+```{r}
+# Construct the network
+MOOC.plot <- MO_networkconstruct(object = MOOC,
+                                MO.net.list = MOOC.net,
+                                category = "metabolite",
+                                chatP_cutoff = 0.75)
+
+pdf(paste0(output.dir, "MOOC_metabolite_total_counts_075.pdf"), width=12, height = 8)
+
+MO_networkplot(network.input = MOOC.plot,
+               style = "total.counts",
+               scale.edge.width = 8,
+               scale.vertex.size = 40)
+
+dev.off()
+```
+
+
+Circle plot: number of peptide hormone-driven LS-T pathways with communication probability > 0.75 between organs.
+```{r}
+# Construct the network
+MOOC.plot <- MO_networkconstruct(object = MOOC,
+                                MO.net.list = MOOC.net,
+                                category = "hormone_peptide",
+                                chatP_cutoff = 0.75)
+
+pdf(paste0(output.dir, "MOOC_hormone_peptide_total_counts_075.pdf"), width=12, height = 8)
+
+MO_networkplot(network.input = MOOC.plot,
+               style = "total.counts",
+               scale.edge.width = 8,
+               scale.vertex.size = 40)
+
+dev.off()
+
+```
+
+
+Circle plot: number of non-peptide hormone-driven LS-T pathways with communication probability > 0.75 between organs.
+```{r}
+# Construct the network
+MOOC.plot <- MO_networkconstruct(object = MOOC,
+                                MO.net.list = MOOC.net,
+                                category = "hormone_nonpeptide",
+                                chatP_cutoff = 0.75)
+
+pdf(paste0(output.dir, "MOOC_hormone_nonpeptide_total_counts_075.pdf"), width=12, height = 8)
+
+MO_networkplot(network.input = MOOC.plot,
+               style = "total.counts",
+               scale.edge.width = 8,
+               scale.vertex.size = 40)
+
+dev.off()
+```
+
+
+# Network roles across organs (new in v2)
+
+`OC_net_centrality()` accepts the list from `MO_pairwise_analysis()` and builds one network over the cell types of all five organs (node = organ:cell type), per condition. With more than two organs a cell type can relay signals between organs, so the Mediator role (betweenness) becomes informative. For a multi-organ list the network roles are point estimates (no intervals or p-values). The change is male − female by default; `OC_centrality_compare(conditions = c("male", "female"))` reverses it to female − male.
+
+```{r}
+MO.cent <- OC_net_centrality(MOOC.net, verbose = FALSE)
+MO.cent <- OC_centrality_compare(MO.cent, conditions = c("male", "female"))   # change = female - male
+MO.cent
+```
+
+Roles of each cell type, female
+```{r, fig.width = 8, fig.height = 8}
+OC_centrality_roles(MO.cent, condition = "female")
+Summary_centrality(MO.cent, "roles", condition = "female", top = 5)
+```
+
+```{r}
+OC_molecule_hubplot(MO.cent, layer = "Receptor")
+```
+
+Roles of each cell type, male
+```{r, fig.width = 8, fig.height = 8}
+OC_centrality_roles(MO.cent, condition = "male")
+Summary_centrality(MO.cent, "roles", condition = "male", top = 5)
+```
+
+Flows between the organs, female and male
+```{r}
+Summary_centrality(MO.cent, "organflow", condition = "female")
+Summary_centrality(MO.cent, "organflow", condition = "male")
+```
+
+Change of the roles between the conditions (female − male)
+```{r, fig.width = 8, fig.height = 8}
+OC_centrality_change(MO.cent)
+```
+
+
+# Organ-specific pathways (new in v2)
+
+The same cell type exists in several organs. For the pathways into Vasculature, which sender organ's cell type dominates? `MOOC_organ_specificity()` takes Vasculature as the receiver and the other four organs as senders, compares the cell types they share, and works on the replicates kept by `MO_pairwise_analysis()` (Vasculature was resampled identically in every pair thanks to `seed`; no new resampling). `senders = c(...)` restricts the comparison to some organs, which can leave more shared cell types.
+
+```{r}
+OS <- MOOC_organ_specificity(MOOC, MOOC.net, receiver = "Vasculature", alpha = 0.05, verbose = FALSE)
+OS
+Summary_specificity(OS, "summary")
+OC_specificity_heatmap(OS)
+top.os <- Summary_specificity(OS, "top", condition = "female")
+head(top.os, 5)
+```
+
+```{r, fig.width = 10, fig.height = 4.5}
+
+OC_pathway_specificity_plot(OS, path = top.os$Path[1], receiver.group = top.os$Receiver.group[1],
+                            sender.group = top.os$Sender.group[1])
+
+```
+
+
+```{r}
+df = Summary_specificity(OS, "table", condition = "male")
+
+df = df[df$Target %in% c("ALOX5AP", "VWF", "ITGB2", "S1PR1", "CLDN5") & df$Sender.organ == "Small_Intestine" 
+        & df$LS_name %in% c("D-Glucose", "APOE", "Uric acid", "Dopamine", "ADM"),  ]
+
+```
+
+
+## Communication towards Lung
+
+```{r}
+OS_Lung <- MOOC_organ_specificity(MOOC, MOOC.net, receiver = "Lung", alpha = 0.05, verbose = FALSE)
+```
+
+
+### Female, Vasculature -> Lung
+
+```{r}
+df = Summary_specificity(OS_Lung, "table", condition = "female")
+
+df = df[df$Target %in% c("NCF2") & df$Sender.organ == "Vasculature" 
+        & df$LS_name %in% c("TNF"),  ]
+```
+
+Nothing found on NCF2 -> TNF axis
+
+### Male, Vasculature -> Lung
+
+```{r}
+df = Summary_specificity(OS_Lung, "table", condition = "male")
+
+df = df[df$Target %in% c("SELE", "VWF", "WFDC2", "POSTN", "COL3A1") & df$Sender.organ == "Vasculature" 
+        & df$LS_name %in% c("S1P", "Cholesterol", "Kynurenine", "EDN1", "TNF"),  ]
+```
+
+Highly supported pathway
+```{r, fig.width = 10, fig.height = 4.5}
+OC_pathway_specificity_plot(OS_Lung, path = "TNF*TNFRSF1A*RELA*SELE", sender.group = "immune")
+```
+
+
+Reasonable and may be novel
+```{r}
+OC_pathway_specificity_plot(OS_Lung, path = "HMDB0000067*LDLR*RELA*SELE", sender.group = "endothelial")
+```
+
+
+## Communication towards Vasculature
+
+```{r}
+OS_Va <- MOOC_organ_specificity(MOOC, MOOC.net, receiver = "Vasculature", alpha = 0.05, verbose = FALSE)
+```
+
+
+### Female, Small_Intestine -> Vasculature
+
+```{r}
+df = Summary_specificity(OS_Va, "table", condition = "female")
+
+df = df[ df$Sender.organ == "Small_Intestine" ,  ]
+```
+
+
+```{r}
+pdf(paste0(output.dir, "ResponseFig_R1_2_organ_specific.pdf"), width=12, height = 8)
+
+OC_pathway_specificity_plot(OS_Va, path = "HMDB0002369*RXRA*POLR2G*SCARA5", sender.group = "immune")
+
+dev.off()
+```
+
+
+```{r}
+df = Summary_specificity(OS_Va, "table", condition = "female")
+
+df = df[df$Target %in% c("SELP", "S1PR1", "VWF") & df$Sender.organ == "Small_Intestine" 
+        & df$LS_name %in% c("GDF15", "VEGFA"),  ]
+```
+
+
+### Male, Small_Intestine -> Vasculature
+
+```{r}
+df = Summary_specificity(OS_Va, "table", condition = "male")
+
+df = df[df$Target %in% c("VWF", "ITGB2") & df$Sender.organ == "Small_Intestine" 
+        & df$LS_name %in% c("D-Glucose", "CLDN5", "ADM"),  ]
+```
+
+
+```{r}
+OC_pathway_specificity_plot(OS_Va, path = df$Path[3], sender.group = "endothelial")
+```
+
+
+

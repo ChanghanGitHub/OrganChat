@@ -1,0 +1,174 @@
+---
+title: "Organ–organ communication in collagen-induced arthritis"
+subtitle: "Fig. 5a–f and Extended Data Fig. 8 · Lilja et al. (Cell Rep. Med. 2023), mouse CIA, five organs, Sick vs Healthy"
+date: "`r Sys.Date()`"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    theme: united
+params:
+  organchat.dir: "OrganChat_output"      # folder with the OrganChat output, CAOC_<organ1>_<organ2>.rds
+---
+
+```{r setup, include = FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", message = FALSE, warning = FALSE,
+                      fig.width = 7.5, fig.height = 6, fig.align = "center", dpi = 150)
+```
+
+# Setup
+
+Input: the OrganChat output, one comparison object per organ pair (10 pairs of joint, muscle, spleen, skin and
+lung; both conditions in each object).
+
+```{r libraries}
+library(OrganChat)
+
+organchat.dir <- params$organchat.dir
+organs <- c("joint", "muscle", "spleen", "skin", "lung")
+conditions <- c("Sick", "Healthy")
+
+# OrganChat output of one organ pair
+read_CAOC <- function(organ1, organ2) readRDS(file.path(organchat.dir, paste0("CAOC_", organ1, "_", organ2, ".rds")))
+
+# pathways of one cell-group pair that are significant in one condition
+significant <- function(df, alpha = 0.05) df[!is.na(df$ecdf.pval.adj) & df$ecdf.pval.adj <= alpha, ]
+
+# differential pathways (Sick vs Healthy) of one cell-group pair
+differential <- function(x, direction, sender, receiver) {
+  d <- x@DEpath
+  d[d$Direction == direction & d$Sender.group == sender & d$Receiver.group == receiver, ]
+}
+```
+
+# 1. Organ–organ communication network of the five organs (Fig. 5a)
+
+The five-organ network is built from the 10 organ-pair results.
+
+```{r network-input}
+organ.pairs <- combn(organs, 2)
+net.list <- list(); data.list <- list(); idents.list <- list(); conditions.list <- list()
+for (k in seq_len(ncol(organ.pairs))) {
+  x <- read_CAOC(organ.pairs[1, k], organ.pairs[2, k])
+  net.list[[k]] <- x@net
+  for (o in setdiff(x@organs, names(data.list))) {
+    data.list[[o]] <- x@data.list[[o]]
+    idents.list[[o]] <- x@idents.list[[o]]
+    conditions.list[[o]] <- x@conditions.list[[o]]
+  }
+  rm(x); invisible(gc())
+}
+net.list[[length(net.list) + 1]] <- organ.pairs
+
+MOOC <- create_OrganChat(object = data.list[organs], organs = organs, idents.list = idents.list[organs],
+                         ComparisonAnalysis = TRUE, conditions = conditions, conditions.list = conditions.list[organs])
+MOOC.plot <- MO_networkconstruct(object = MOOC, MO.net.list = net.list, category = "All", chatP_cutoff = 0.75)
+rm(net.list, data.list); invisible(gc())
+```
+
+Edge width: number of LS-T pathways with communication probability > 0.75; node size: number of cells of the
+organ. Sick (left) and Healthy (right).
+
+```{r network-plot, fig.width = 10, fig.height = 5}
+MO_networkplot(network.input = MOOC.plot, style = "total.counts", scale.edge.width = 20)
+```
+
+# 2. Cell-group-level communication from muscle and spleen to the joint (Fig. 5b)
+
+```{r load-pairs}
+CAOC_jm <- read_CAOC("joint", "muscle")   # forward: joint -> muscle, backward: muscle -> joint
+CAOC_js <- read_CAOC("joint", "spleen")   # forward: joint -> spleen, backward: spleen -> joint
+```
+
+Number of LS-T pathways with communication probability ≥ 0.2 between the cell groups; (s) sender, (r) receiver.
+
+```{r chord-colors}
+cell.colors <- c("Endothelial cells" = "#EF8A62", "Fibroblasts" = "#9E7BC2", "Granulocytes" = "#67B7E1",
+                 "Macrophages" = "#D9719F", "T cells" = "#F2B134", "Myocytes" = "#6F7FB0", "Neutrophils" = "#4DB6AC",
+                 "NK cells" = "#E8A0A0", "B cells" = "#8CC56A", "Dendritic cells" = "#BFD48A",
+                 "Erythrocytes" = "#D9534F", "Monocytes" = "#F5A3C7")
+chord.colors <- setNames(adjustcolor(rep(cell.colors, 2), alpha.f = 0.75),
+                         c(paste0(names(cell.colors), "(s)"), paste0(names(cell.colors), "(r)")))
+```
+
+Muscle → joint
+
+```{r chord-muscle-joint, fig.width = 5, fig.height = 5, out.width = "50%", fig.cap = c("Sick", "Healthy")}
+CAOC_chorddiagram(object = CAOC_jm, dir = "backward", category = "All", style = "total.counts", chatP_cutoff = 0.2,
+                  grid.col = chord.colors)
+```
+
+Spleen → joint
+
+```{r chord-spleen-joint, fig.width = 5, fig.height = 5, out.width = "50%", fig.cap = c("Sick", "Healthy")}
+CAOC_chorddiagram(object = CAOC_js, dir = "backward", category = "All", style = "total.counts", chatP_cutoff = 0.2,
+                  grid.col = chord.colors)
+```
+
+# 3. Muscle neutrophils → joint fibroblasts in CIA
+
+Muscle neutrophils are the main sender toward joint fibroblasts in both conditions (section 2). The pathways of
+this cell pair in Sick, and the differential pathways between CIA and healthy:
+
+```{r neu-fib}
+df.plot <- significant(CAOC_jm@net$Sick$backward$Neutrophils_to_Fibroblasts)
+nrow(df.plot)
+dep.plot <- differential(CAOC_jm, "backward", "Neutrophils", "Fibroblasts")
+```
+
+## 3.1 Dominant outflow and inflow components (Fig. 5c)
+
+Outflow: the LSs sent by muscle neutrophils; inflow: the receptors of joint fibroblasts.
+
+```{r rose, fig.width = 10, fig.height = 5}
+components_rosediagram(df = df.plot, category = "All", n = 5)
+```
+
+## 3.2 Differential pathways between CIA and healthy (Fig. 5d)
+
+The five pathways with the highest and the five with the lowest DI (all pathways of the cell pair).
+
+```{r DI, fig.width = 8, fig.height = 5}
+CAOC_DI_barplot(df = dep.plot, n = 5)
+```
+
+## 3.3 Signaling network from Tnf to Mmp3 (Fig. 5e)
+
+```{r signet, fig.width = 5, fig.height = 5}
+signet <- construct_Network_df(df = df.plot, category = "All", restrict.by = "Both")
+network_treeplot(signet["Tnf->Mmp3"])
+```
+
+## 3.4 Downstream targets of the LS-T pathways (Fig. 5f)
+
+```{r river, fig.width = 9, fig.height = 5}
+OC_riverplot(df = df.plot, pref = "LS", category = "All", n.path = 20, text.color = FALSE, LS_name = TRUE)
+```
+
+# 4. Signals sent back from joint fibroblasts to muscle macrophages (Extended Data Fig. 8a, b)
+
+```{r fib-mac, fig.width = 8, fig.height = 5}
+CAOC_DI_barplot(df = differential(CAOC_jm, "forward", "Fibroblasts", "Macrophages"), n = 5)
+```
+
+```{r fib-mac-river, fig.width = 9, fig.height = 5}
+OC_riverplot(df = significant(CAOC_jm@net$Sick$forward$Fibroblasts_to_Macrophages),
+             pref = "LS", category = "All", n.path = 20, text.color = FALSE, LS_name = TRUE)
+```
+
+# 5. CIA-specific signals from spleen monocytes to joint fibroblasts (Extended Data Fig. 8c, d)
+
+```{r mono-fib, fig.width = 8, fig.height = 5}
+CAOC_DI_barplot(df = differential(CAOC_js, "backward", "Monocytes", "Fibroblasts"), n = 5)
+```
+
+```{r mono-fib-river, fig.width = 9, fig.height = 5}
+OC_riverplot(df = significant(CAOC_js@net$Sick$backward$Monocytes_to_Fibroblasts),
+             pref = "LS", category = "All", n.path = 20, text.color = FALSE, LS_name = TRUE)
+```
+
+# Session info
+
+```{r session}
+sessionInfo()
+```

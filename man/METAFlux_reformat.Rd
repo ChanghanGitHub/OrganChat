@@ -33,5 +33,5 @@ a data frame
 }
 \description{
 Calculate the average flux value based on the bootstrap results; adding cluster labels, reaction IDs, etc.
-The cell type k in the METAFlux output is labelled as cell.types\link{k}, so cell.types must be in the same order as in run_METAFlux.
+The cell type k in the METAFlux output is labelled as \code{cell.types[k]}, so cell.types must be in the same order as in run_METAFlux.
 }

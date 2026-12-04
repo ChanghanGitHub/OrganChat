@@ -1,0 +1,340 @@
+---
+title: "Predicted target activation vs observed expression"
+author: "Changhan He"
+date: "`r Sys.Date()`"
+output: html_document
+---
+
+
+```{r setup}
+suppressPackageStartupMessages({
+  library(OrganChat)
+  library(dplyr)
+  library(ggplot2)
+})
+
+B = 1000                                    # permutations
+show.scores = c("full", "upstream", "lsr")  # panels of the figure, e.g. c("full", "upstream")
+show.organs = c("Adipose", "Liver")         
+obs.scope   = "receivers"                   
+```
+
+# Load the saved results (same files as Fig. 4)
+
+```{r}
+data.path = "your.data.path"     
+output.dir = "your.output.path"
+
+MOOC.1     = readRDS(paste0(data.path, "Validation_MOOC_T2D_young_olds_v4.rds"))       # YS vs OS
+MOOC.2     = readRDS(paste0(data.path, "Validation_MOOC_T2D_young_oldr_v4.rds"))       # YS vs OR
+MOOC.net.1 = readRDS(paste0(data.path, "Validation_MOOC_net_T2D_young_olds_v4.rds"))
+MOOC.net.2 = readRDS(paste0(data.path, "Validation_MOOC_net_T2D_young_oldr_v4.rds"))
+
+pairs = as.matrix(MOOC.net.1[[length(MOOC.net.1)]])   # organ pairs, one per column
+pairs
+```
+
+# Step 1: predicted activation
+
+```{r}
+# all pathways of one condition, one organ pair and the given directions
+get_paths <- function(net.cond, dirs) {
+  x = bind_rows(lapply(dirs, function(d) {
+    dfs = Filter(function(z) is.data.frame(z) && nrow(z) > 0, net.cond[[d]])   # skip empty cell-group pairs
+    if (length(dfs) > 0) bind_rows(dfs) %>% mutate(Direction = d)
+  }))
+  if (nrow(x) == 0) return(data.frame(Path_ID = character(), Target = character(), Receiver.group = character(),
+                                      full = numeric(), upstream = numeric(), lsr = numeric()))
+  if (is.null(x$chatP_layer1)) {   # older saved results: recompute the layers (K = 0.1, N = 1)
+    h = function(v) v / (v + 0.1)
+    x$chatP_layer1 = h(pmax(x$LS.value, 0) * x$Receptor.value)
+    x$chatP_layer2 = h(x$Receptor.value * x$TF.value)
+  }
+  x %>% mutate(Path_ID = paste(Path, Sender.group, Receiver.group, Direction, sep = "_"),
+               full = chatP, upstream = chatP_layer1 * chatP_layer2, lsr = chatP_layer1) %>%
+    distinct(Path_ID, .keep_all = TRUE) %>%
+    select(Path_ID, Target, Receiver.group, full, upstream, lsr)
+}
+
+# pathways found in YS, OS and OR (as in Fig. 4b-c), with their scores in each condition
+three_conditions <- function(k, dirs) {
+  ys = get_paths(MOOC.net.1[[k]][[1]], dirs)
+  os = get_paths(MOOC.net.1[[k]][[2]], dirs)
+  or = get_paths(MOOC.net.2[[k]][[2]], dirs)
+  ids = Reduce(intersect, list(ys$Path_ID, os$Path_ID, get_paths(MOOC.net.2[[k]][[1]], dirs)$Path_ID, or$Path_ID))
+  bind_rows(YS = ys, OS = os, OR = or, .id = "Condition") %>% filter(Path_ID %in% ids)
+}
+
+# the pathways into one organ, one table per source (the two other organs, then the organ itself)
+pathways_to <- function(receiver) {
+  sources = list(); self = list()
+  for (k in seq_len(ncol(pairs))) {
+    if (!receiver %in% pairs[, k]) next
+    to.organ2 = receiver == pairs[2, k]
+    sources[[length(sources) + 1]] = three_conditions(k, if (to.organ2) "forward" else "backward")
+    self[[length(self) + 1]]       = three_conditions(k, if (to.organ2) "self_organ2" else "self_organ1")
+  }
+  sources[[length(sources) + 1]] = bind_rows(self)
+  sources
+}
+
+# activation = mean over the pathways of each source, then mean over sources
+activation <- function(sources) {
+  bind_rows(lapply(sources, function(s) s %>% group_by(Target, Condition) %>%
+                     summarise(across(c(full, upstream, lsr), mean), .groups = "drop"))) %>%
+    group_by(Target, Condition) %>%
+    summarise(across(c(full, upstream, lsr), mean), .groups = "drop")
+}
+
+paths.list = list(Adipose = pathways_to("Adipose"), Liver = pathways_to("Liver"))
+act = bind_rows(lapply(paths.list, activation), .id = "Organ")
+table(act$Organ) / 3   # number of targets: 18 (Adipose) and 13 (Liver) in Fig. 4b-c
+
+# receiver cell groups of the pathways of each target (for the 'receivers' scope)
+recv = bind_rows(lapply(paths.list, function(s) bind_rows(s) %>% distinct(Target, Receiver.group)), .id = "Organ")
+recv %>% count(Organ, Target, name = "n.receiver.groups") %>% as.data.frame()
+```
+
+# Step 2: observed expression
+
+```{r}
+# mean expression of each target over its cell groups: all groups of the organ, or its receiver groups only
+obs_mean <- function(M, g, o, scope) {
+  M = as.matrix(M[g, , drop = FALSE])
+  if (scope == "all") return(rowMeans(M))
+  sapply(g, function(t) {
+    cols = intersect(recv$Receiver.group[recv$Organ == o & recv$Target == t], colnames(M))
+    if (length(cols) == 0) NA_real_ else mean(M[t, cols])
+  })
+}
+
+obs = bind_rows(lapply(c("all", "receivers"), function(scope) bind_rows(lapply(c("Adipose", "Liver"), function(o) {
+  g = unique(act$Target[act$Organ == o])
+  data.frame(Scope = scope, Organ = o, Target = g,
+             YS = obs_mean(MOOC.1@DGdata$young[[o]], g, o, scope),
+             OS = obs_mean(MOOC.1@DGdata$old_sensitive[[o]], g, o, scope),
+             OR = obs_mean(MOOC.2@DGdata$old_resistant[[o]], g, o, scope))
+})))) %>%
+  tidyr::pivot_longer(c(YS, OS, OR), names_to = "Condition", values_to = "expression")
+
+d.raw = inner_join(act, obs, by = c("Organ", "Target", "Condition")) %>%   # unscaled, for the pairwise comparisons
+  filter(!is.na(expression))
+
+d = d.raw %>%
+  group_by(Scope, Organ, Target) %>%     # z-score each gene across the three conditions
+  mutate(across(c(full, upstream, lsr, expression), ~ (.x - mean(.x)) / sd(.x))) %>%
+  ungroup()
+```
+
+## Re-draw heatmap
+```{r}
+library(pheatmap)
+library(RColorBrewer)
+
+obs_heatmap <- function(o, scope = "receivers", color_select = colorRampPalette(rev(brewer.pal(3, "Spectral")))(200)) {
+  x = obs %>% filter(Scope == scope, Organ == o) %>%
+    tidyr::pivot_wider(names_from = Condition, values_from = expression)
+  m = as.matrix(x[, c("YS", "OS", "OR")]); rownames(m) = x$Target
+  m = m[complete.cases(m), , drop = FALSE]     
+  pheatmap(m, scale = "row",
+           cluster_rows = FALSE, cluster_cols = FALSE,
+           color = color_select,
+           legend_breaks = c(-1, 0, 1), legend_labels = c("Low", "Medium", "High"),
+           cellheight = 20, cellwidth = 20,
+           main = paste0(o, " (", if (scope == "all") "all cell groups" else "receiver cell groups", ")"))
+}
+
+# pdf(paste0(output.dir, "Fig4_Adipose_TargetPrediction_v4.pdf"), width = 8, height = 12)
+obs_heatmap("Adipose", "receivers", colorRampPalette(rev(brewer.pal(3, "RdBu")))(200))
+# dev.off()
+
+# pdf(paste0(output.dir, "Fig4_Liver_TargetPrediction_v4.pdf"), width = 8, height = 12)
+obs_heatmap("Liver", "receivers", colorRampPalette(rev(brewer.pal(3, "RdBu")))(200))
+# dev.off()
+```
+
+
+
+# Step 3: agreement and permutation tests
+
+```{r}
+conds = c("YS", "OS", "OR")
+
+# gene x condition matrix of one column
+as_mat <- function(dd, col) {
+  m = tidyr::pivot_wider(dd[, c("Target", "Condition", col)], names_from = Condition, values_from = all_of(col))
+  out = as.matrix(m[, conds]); rownames(out) = m$Target; out
+}
+spearman <- function(P, O) suppressWarnings(cor(c(P), c(O), method = "spearman", use = "complete.obs"))
+# share of genes whose predicted change (OS - YS and OR - YS) has the observed sign; ties are left out
+direction <- function(P, O) {
+  sp = sign(cbind(P[, "OS"] - P[, "YS"], P[, "OR"] - P[, "YS"]))
+  so = sign(cbind(O[, "OS"] - O[, "YS"], O[, "OR"] - O[, "YS"]))
+  ok = !is.na(sp) & !is.na(so) & sp != 0 & so != 0
+  mean(sp[ok] == so[ok])
+}
+shuffle_within <- function(P) {   # shuffle the three conditions of each gene
+  t(apply(P, 1, function(z) z[sample.int(length(z))]))
+}
+
+agreement <- function(dd, score) {
+  P = as_mat(dd, score); O = as_mat(dd, "expression")
+  keep = rowSums(is.na(P)) == 0 & rowSums(is.na(O)) == 0   # genes with a value in all three conditions
+  P = P[keep, , drop = FALSE]; O = O[keep, , drop = FALSE]
+  colnames(P) = colnames(O) = conds
+  rho = spearman(P, O); dir = direction(P, O)
+  null.gene = replicate(B, spearman(P[sample.int(nrow(P)), , drop = FALSE], O))
+  null.cond = replicate(B, { Ps = shuffle_within(P); colnames(Ps) = conds
+                             c(rho = spearman(Ps, O), dir = direction(Ps, O)) })
+  data.frame(n.genes = nrow(P), rho = rho,
+             p.condition = (1 + sum(null.cond["rho", ] >= rho)) / (B + 1),
+             p.gene = (1 + sum(null.gene >= rho)) / (B + 1),
+             direction = dir,
+             p.direction = (1 + sum(null.cond["dir", ] >= dir)) / (B + 1))
+}
+
+set.seed(1)
+res = d %>% group_by(Scope, Organ) %>%
+  group_modify(~ bind_rows(full = agreement(.x, "full"), upstream = agreement(.x, "upstream"),
+                           lsr = agreement(.x, "lsr"), .id = "Score")) %>%
+  ungroup()
+knitr::kable(res, digits = 3)
+
+# the two scopes side by side
+res %>% select(Scope, Organ, Score, rho, p.condition, p.gene) %>%
+  tidyr::pivot_wider(names_from = Scope, values_from = c(rho, p.condition, p.gene)) %>%
+  knitr::kable(digits = 3)
+# write.csv(res, paste0(output.dir, "TargetConcordance_summary_v2.csv"), row.names = FALSE)
+```
+
+# Figure
+
+Panels: `show.scores` x `show.organs`, observed expression in the scope `obs.scope`. Each panel gives rho, p (condition) and p (gene); all results are in the table above.
+
+```{r, fig.width = 3 * length(show.scores) + 1.5, fig.height = 3 * length(show.organs) + 0.5}
+score.labs = c(full = "Full (Fig. 4b-c)", upstream = "Upstream (LS-R-SE)", lsr = "LS-R only")
+fmt_p = function(p) ifelse(p <= 1 / (B + 1), paste0("< ", signif(1.001 / (B + 1), 1)), sprintf("= %.3f", p))
+
+pd = tidyr::pivot_longer(d, c(full, upstream, lsr), names_to = "Score", values_to = "prediction") %>%
+  filter(Scope == obs.scope, Score %in% show.scores, Organ %in% show.organs) %>%
+  mutate(Score = factor(score.labs[Score], levels = score.labs[show.scores]),
+         Condition = factor(Condition, levels = conds))
+
+lab = res %>% filter(Scope == obs.scope, Score %in% show.scores, Organ %in% show.organs) %>%
+  mutate(Score = factor(score.labs[Score], levels = score.labs[show.scores]),
+         label = sprintf("rho = %.2f\np (condition) %s\np (gene) %s", rho, fmt_p(p.condition), fmt_p(p.gene)))
+
+p <- ggplot(pd, aes(prediction, expression, colour = Condition)) +
+  geom_point(size = 2, alpha = 0.8) +
+  geom_smooth(aes(group = 1), method = "lm", se = FALSE, colour = "grey40", formula = y ~ x) +
+  geom_text(data = lab, aes(x = -Inf, y = Inf, label = label), inherit.aes = FALSE,
+            hjust = -0.05, vjust = 1.1, size = 3) +
+  scale_colour_manual(values = c(YS = "#E8603C", OS = "#E8D33C", OR = "#9C7A54")) +
+  facet_grid(Organ ~ Score) +
+  labs(x = "Predicted activation (z-score per gene)", y = "Observed expression (z-score per gene)",
+       subtitle = paste("Observed expression:", if (obs.scope == "all") "all cell groups" else "receiver cell groups")) +
+  theme_bw()
+
+# pdf(paste0(output.dir, "Adipose_Liver_TargetPrediction_CorrelationPlot.pdf"), width = 12, height = 6)
+print(p)
+# dev.off()
+```
+
+Direction agreement of the two contrasts (OS vs YS, OR vs YS)
+
+```{r, fig.width = 6, fig.height = 3.5}
+res %>% filter(Scope == obs.scope) %>% mutate(Score = factor(score.labs[Score], levels = score.labs)) %>%
+  ggplot(aes(Score, direction, fill = Organ)) +
+  geom_col(position = position_dodge(0.8), width = 0.7) +
+  geom_hline(yintercept = 0.5, linetype = 2, colour = "grey50") +
+  geom_text(aes(label = paste("p", fmt_p(p.direction))), position = position_dodge(0.8),
+            vjust = -0.4, size = 3) +
+  scale_y_continuous(labels = scales::percent, limits = c(0, 1.08)) +
+  labs(x = NULL, y = "Genes with the observed direction of change") +
+  theme_bw()
+```
+
+# Step 4: pairwise comparisons of the conditions
+
+Each pair of conditions on its own. For every gene: predicted change = log2(pred2 / pred1), observed change = log2(expr2 / expr1) (a small pseudocount, 1% of the median positive value, avoids division by 0).
+
+```{r}
+cond.pairs = list(c("YS", "OS"), c("YS", "OR"), c("OS", "OR"))   # change = second minus first
+
+lfc <- function(a, b) {   # log2(b / a) with a pseudocount
+  pos = c(a, b); pos = pos[is.finite(pos) & pos > 0]
+  eps = if (length(pos)) 0.01 * median(pos) else 1e-6
+  log2((pmax(b, 0) + eps) / (pmax(a, 0) + eps))
+}
+
+pair_changes <- function(dd, score, c1, c2) {
+  P = as_mat(dd, score); O = as_mat(dd, "expression")
+  data.frame(Target = rownames(P), pred = lfc(P[, c1], P[, c2]), obs = lfc(O[, c1], O[, c2])) %>%
+    filter(is.finite(pred), is.finite(obs))
+}
+
+pairwise_test <- function(ch) {
+  ok = sign(ch$pred) != 0 & sign(ch$obs) != 0
+  k = sum(sign(ch$pred[ok]) == sign(ch$obs[ok])); n = sum(ok)
+  rho = suppressWarnings(cor(ch$pred, ch$obs, method = "spearman"))
+  null = replicate(B, suppressWarnings(cor(sample(ch$pred), ch$obs, method = "spearman")))
+  # direction against random pairing of predictions and genes: accounts for a change shared by most genes
+  null.dir = replicate(B, { ps = sample(ch$pred); o2 = sign(ps) != 0 & sign(ch$obs) != 0
+                            mean(sign(ps[o2]) == sign(ch$obs[o2])) })
+  data.frame(n.genes = nrow(ch),
+             pred.up = mean(ch$pred > 0), obs.up = mean(ch$obs > 0),   # share of genes predicted / observed to go up
+             direction = k / n,
+             p.direction = binom.test(k, n, 0.5, alternative = "greater")$p.value,
+             p.direction.gene = (1 + sum(null.dir >= k / n)) / (B + 1),
+             rho = rho, p.rho = (1 + sum(null >= rho)) / (B + 1))
+}
+
+set.seed(1)
+chg = list(); pw = list()
+for (sc in c("all", "receivers")) for (o in unique(d.raw$Organ)) for (s in c("full", "upstream", "lsr")) for (cp in cond.pairs) {
+  ch = pair_changes(d.raw[d.raw$Scope == sc & d.raw$Organ == o, ], s, cp[1], cp[2])
+  lab = paste(cp[2], "vs", cp[1])
+  chg[[length(chg) + 1]] = data.frame(Scope = sc, Organ = o, Score = s, Pair = lab, ch)
+  pw[[length(pw) + 1]]   = data.frame(Scope = sc, Organ = o, Score = s, Pair = lab, pairwise_test(ch))
+}
+chg = bind_rows(chg)
+pw = bind_rows(pw) %>% group_by(Scope) %>%   # BH within each scope
+  mutate(p.direction.adj = p.adjust(p.direction, "BH"), p.rho.adj = p.adjust(p.rho, "BH")) %>%
+  ungroup()
+
+knitr::kable(pw, digits = 3)
+# write.csv(pw, paste0(output.dir, "TargetConcordance_pairwise_v2.csv"), row.names = FALSE)
+```
+
+Predicted vs observed change of every gene, one figure per organ. Points in the grey quadrants (both up or both down) have the observed direction.
+
+```{r, fig.width = 3 * length(show.scores) + 1.5, fig.height = 9}
+pair.levels = sapply(cond.pairs, function(cp) paste(cp[2], "vs", cp[1]))
+fmt_p2 = function(p) ifelse(p < 0.001, "< 0.001", sprintf("= %.3f", p))
+
+for (o in show.organs) {
+  cd = chg %>% filter(Scope == obs.scope, Organ == o, Score %in% show.scores) %>%
+    mutate(Score = factor(score.labs[Score], levels = score.labs[show.scores]),
+           Pair = factor(Pair, levels = pair.levels),
+           agree = ifelse(sign(pred) == sign(obs), "same direction", "opposite"))
+  lb = pw %>% filter(Scope == obs.scope, Organ == o, Score %in% show.scores) %>%
+    mutate(Score = factor(score.labs[Score], levels = score.labs[show.scores]),
+           Pair = factor(Pair, levels = pair.levels),
+           label = sprintf("direction %d%%, p %s\nrho = %.2f, p %s",
+                           round(100 * direction), fmt_p2(p.direction), rho, fmt_p2(p.rho)))
+  print(
+    ggplot(cd, aes(pred, obs)) +
+      annotate("rect", xmin = 0, xmax = Inf, ymin = 0, ymax = Inf, fill = "grey92") +
+      annotate("rect", xmin = -Inf, xmax = 0, ymin = -Inf, ymax = 0, fill = "grey92") +
+      geom_hline(yintercept = 0, colour = "grey60") + geom_vline(xintercept = 0, colour = "grey60") +
+      geom_point(aes(colour = agree), size = 2) +
+      geom_text(data = lb, aes(x = -Inf, y = Inf, label = label), inherit.aes = FALSE,
+                hjust = -0.05, vjust = 1.1, size = 3) +
+      scale_colour_manual(values = c("same direction" = "#2C7BB6", opposite = "#D7191C"), name = NULL) +
+      facet_grid(Pair ~ Score, scales = "free") +
+      labs(title = o, subtitle = paste("Observed expression:", if (obs.scope == "all") "all cell groups" else "receiver cell groups"),
+           x = "Predicted change, log2(pred2 / pred1)", y = "Observed change, log2(expr2 / expr1)") +
+      theme_bw()
+  )
+}
+```

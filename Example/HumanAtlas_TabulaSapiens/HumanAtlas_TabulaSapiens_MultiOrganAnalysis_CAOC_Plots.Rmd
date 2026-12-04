@@ -1,0 +1,530 @@
+---
+title: "HumanAtlas_TabulaSapiens_MultiOrganAnalysis_CAOC_Plots"
+output: html_document
+date: "2026-11-03"
+---
+
+```{r setup}
+library(OrganChat)   # also attaches Seurat, readr, forcats, dplyr, data.table
+library(ggplot2)
+```
+
+
+# Preparation
+
+Please set your paths to the necessary files below. 
+```{r}
+data.path = "your.data.path"     
+output.dir = "your.output.path"
+```
+
+
+Load OCDB: the human OrganChatDB is part of the package
+```{r}
+OrganChatDB <- OrganChatDB_human   # list of the LS-R, R-SE and SE-T layers
+sapply(OrganChatDB, nrow)
+```
+
+
+# Visualization: SiVa
+
+```{r}
+CAOC_SiVa = readRDS(paste0(data.path, "CAOC_Small_Intestine_Vasculature.rds"))
+
+DEpath_SiVa = read.csv(paste0(data.path, "DEpath_inter_Small_Intestine_Vasculature.csv"))
+```
+
+
+Chord diagram: Small intestine -> Vasculature, total counts of LS-T pathways with communication probability > 0.75, female vs. male.
+```{r}
+# pdf(paste0(output.dir, "CAOC_chorddiagram_SiVa_forward_All_LS_total_counts_075.pdf"), width = 8, height = 8)
+
+CAOC_chorddiagram(object = CAOC_SiVa,
+                  dir = "forward",
+                  category = "All",
+                  style = "total.counts",
+                  chatP_cutoff = 0.75)
+
+# dev.off()
+```
+
+Chord diagram: Small intestine <- Vasculature, total counts of LS-T pathways with communication probability > 0.75, female vs. male.
+```{r}
+CAOC_chorddiagram(object = CAOC_SiVa,
+                  dir = "backward",
+                  category = "All",
+                  style = "total.counts",
+                  chatP_cutoff = 0.75)
+```
+
+Chord diagram: Small intestine -> Vasculature, total counts of LS-T pathways with communication probability > 0.75 and LS is metabolite, female vs. male.
+```{r}
+CAOC_chorddiagram(object = CAOC_SiVa,
+                  dir = "forward",
+                  category = "metabolite",
+                  style = "total.counts",
+                  chatP_cutoff = 0.75)
+```
+
+
+
+river plot:  Small intestine (epithelial) -> Vasculature (stromal), female
+```{r}
+df.plot = CAOC_SiVa@net$female$forward$epithelial_to_stromal
+
+OC_riverplot(df = df.plot,
+             pref = "LS",
+             category = "All",
+             n.path = 20,
+             text.color = FALSE,
+             LS_name = TRUE)
+```
+
+
+river plot:  Small intestine (stromal) -> Vasculature (endothelial), female
+```{r}
+df.plot = CAOC_SiVa@net$female$forward$stromal_to_endothelial
+
+OC_riverplot(df = df.plot,
+             pref = "LS",
+             category = "All",
+             n.path = 20,
+             text.color = FALSE,
+             LS_name = TRUE)
+```
+
+
+river plot:  Small intestine (immune) -> Vasculature (stromal), male
+```{r}
+df.plot = CAOC_SiVa@net$male$forward$immune_to_stromal
+
+OC_riverplot(df = df.plot,
+             pref = "LS",
+             category = "All",
+             n.path = 20,
+             text.color = FALSE,
+             LS_name = TRUE)
+```
+
+
+rose diagram: female
+```{r}
+df.plot = CAOC_SiVa@net$female$forward$stromal_to_immune
+
+pdf(paste0(output.dir, "CAOC_rosediagram_SiVa_forward_female_stromal_to_immune.pdf"), width = 8, height = 8)
+
+components_rosediagram(df = df.plot,
+                       category = "All",
+                       n = 5)
+
+dev.off()
+```
+
+
+rose diagram: male
+```{r}
+df.plot = CAOC_SiVa@net$male$forward$stromal_to_endothelial
+
+components_rosediagram(df = df.plot,
+                       category = "All",
+                       n = 5)
+```
+
+
+rose diagram & river plot: Small intestine (immune) -> Vasculature (stromal), male
+```{r}
+df.plot = CAOC_SiVa@net$male$forward$immune_to_stromal
+
+components_rosediagram(df = df.plot,
+                       category = "All",
+                       n = 5)
+
+OC_riverplot(df = df.plot,
+             pref = "LS",
+             category = "All",
+             n.path = 20,
+             text.color = FALSE,
+             LS_name = TRUE)
+```
+
+
+rose diagram & river plot: Small intestine (immune) -> Vasculature (stromal), metabolite-driven, female
+```{r}
+df.plot = CAOC_SiVa@net$female$forward$immune_to_stromal
+
+OC_riverplot(df = df.plot,
+             pref = "LS",
+             category = "All",
+             n.path = 20,
+             text.color = FALSE,
+             LS_name = TRUE)
+```
+
+
+```{r}
+CAOC = CAOC_celltype_specificity(CAOC_SiVa, alpha = 0.05, dirs = "forward")
+Summary_specificity(CAOC, "summary")
+OC_specificity_heatmap(CAOC)
+```
+
+## Cell-type-specific pathways: female vs male
+
+```{r}
+CAOC_SiVa = CAOC_celltype_specificity(CAOC_SiVa, alpha = 0.05, dirs = c("forward"), verbose = FALSE)
+Summary_specificity(CAOC_SiVa, "summary")
+OC_specificity_heatmap(CAOC_SiVa)
+```
+
+
+```{r}
+top_SiVa_female = Summary_specificity(CAOC_SiVa, "top", condition = "female")
+top_SiVa_male = Summary_specificity(CAOC_SiVa, "top", condition = "male")
+```
+
+
+
+
+One pathway in detail, female and male side by side: the bootstrap distribution of every competing sender cell type into one receiver cell type.
+```{r, fig.width = 10, fig.height = 4.5}
+# pdf(paste0(output.dir, "SiVa_CellType_specificity_ADM_to_MGP_EC.pdf"), width = 16, height = 8)
+
+OC_pathway_specificity_plot(CAOC_SiVa, path = top_SiVa_male$Path[2], receiver.group = top_SiVa_male$Receiver.group[1], dir = top_SiVa_male$dir[1])
+
+# dev.off()
+```
+
+
+```{r}
+female_up = DEpath_SiVa[DEpath_SiVa$DI > 0.5 & DEpath_SiVa$chatP_female > 0.4, ]
+unique(female_up$LS_name)
+```
+
+```{r}
+unique(female_up$Target[female_up$LS_name %in% c("TNF")])
+unique(female_up$Target[female_up$LS_name %in% c("IL1B")])
+unique(female_up$Target[female_up$LS_name %in% c("L-Aspartic acid")])
+```
+
+## Fig. 6C Bubble plot
+
+
+```{r}
+# setwd("~")
+
+CAOC_SiVa = readRDS("CAOC_Small_Intestine_Vasculature.rds")
+CAOC_LuVa = readRDS("CAOC_Lung_Vasculature.rds")
+
+DEpath_SiVa = read.csv("DEpath_inter_Small_Intestine_Vasculature.csv")
+DEpath_LuVa = read.csv("DEpath_Lung_Vasculature.csv")
+```
+
+
+
+Bubble plot of Small intestine -> Vasculature, total counts of pathways between conditions (female vs male) with communication probability > 0.6.
+
+The LS are selected by their position in the list of LS of the forward pathways; check the printed names (the positions may point to other LS if the pathways change, e.g. with new targets or a new database).
+```{r}
+LS.forward = unique(DEpath_SiVa[DEpath_SiVa$Direction == "forward", ]$LS_name)
+LS.select = LS.forward[LS.forward %in% c("L-Aspartic acid", "L-Glutamic acid", "GDF15", "VEGFA", "CCL23", "APOE", "D-Glucose", "Uric acid", "Dopamine", "ADM")]
+LS.select
+
+LS.name = c()
+female.size = c()
+male.size = c()
+
+for (i in 1:length(LS.select)) {
+
+  df.plot = CAOC_SiVa@DEpath[CAOC_SiVa@DEpath$Direction == "forward" &
+                        CAOC_SiVa@DEpath$LS_name == LS.select[i] , ]
+
+  LS.name = c(LS.name, unique(df.plot$LS_name))
+
+  female.size = c(female.size, mean(df.plot$chatP_female) )
+  male.size = c(male.size, mean(df.plot$chatP_male) )
+}
+
+df1 = data.frame(LS.name = LS.name, size = female.size, sex = "female")
+df2 = data.frame(LS.name = LS.name, size = male.size, sex = "male")
+df_SiVa_forward = rbind(df1, df2)
+```
+
+
+Bubble plot of Lung <- Vasculature, total counts of pathways between conditions (female vs male) with communication probability > 0.6.
+```{r}
+LS.backward = unique(DEpath_LuVa[DEpath_LuVa$Direction == "backward", ]$LS_name)
+LS.select = LS.backward[LS.backward %in% c("IL6", "Cholesterol", "VWF", "TNF", "Sphingosine 1-phosphate", "L-Kynurenine", "EDN1")]
+LS.select
+
+LS.name = c()
+female.size = c()
+male.size = c()
+
+for (i in 1:length(LS.select)) {
+
+  df.plot = CAOC_LuVa@DEpath[CAOC_LuVa@DEpath$Direction == "backward" &
+                        CAOC_LuVa@DEpath$LS_name == LS.select[i] , ]
+
+  LS.name = c(LS.name, unique(df.plot$LS_name))
+
+  female.size = c(female.size, mean(df.plot$chatP_female) )
+  male.size = c(male.size, mean(df.plot$chatP_male) )
+}
+
+df1 = data.frame(LS.name = LS.name, size = female.size, sex = "female")
+df2 = data.frame(LS.name = LS.name, size = male.size, sex = "male")
+df_LuVa_backward = rbind(df1, df2)
+```
+
+
+```{r}
+df = rbind(df_SiVa_forward, df_LuVa_backward)
+df$LS.name <- factor(df$LS.name, levels = rev(unique(df$LS.name)))
+
+library(Polychrome)
+
+n <- length(unique(df$LS.name))
+my_cols <- unname(palette36.colors(36))[-2]   # 去掉近白色
+stopifnot(n <= length(my_cols))               # 超过 35 类会提示
+my_cols <- my_cols[1:n]
+
+p <- ggplot(df, aes(sex, LS.name, size = size, color = factor(LS.name))) +
+  geom_point(alpha = 0.7) +
+  scale_size(range = c(1, 12), name = "Ave. comm. prob.") +
+  scale_color_manual(values = my_cols) +
+  xlab("Receiver group") + ylab("Sender group") +
+  guides(color = "none") +
+  theme_bw() +
+  theme(panel.grid = element_blank(),
+        axis.text.x = element_text(angle = 45, hjust = 1))
+
+# pdf(paste0(output.dir, "CAOC_bubble_SiVa_forward_LuVa_backward_LS_ave_prob.pdf"), width = 8, height = 8)
+
+print(p)
+
+# dev.off()
+```
+
+# Visualization: LuVa
+
+```{r}
+CAOC_LuVa = readRDS(paste0(data.path, "CAOC_Lung_Vasculature.rds"))
+```
+
+
+Chord diagram: Small intestine -> Vasculature, total counts of LS-T pathways with communication probability > 0.75, female vs. male.
+```{r}
+# pdf(paste0(output.dir, "CAOC_chorddiagram_LuVa_backward_All_LS_total_counts_075.pdf"), width = 8, height = 8)
+
+CAOC_chorddiagram(object = CAOC_LuVa,
+                  dir = "backward",
+                  category = "All",
+                  style = "total.counts",
+                  chatP_cutoff = 0.75)
+
+# dev.off()
+```
+
+
+rose diagram: male
+```{r}
+df.plot = CAOC_LuVa@net$male$backward$endothelial_to_endothelial
+
+# pdf(paste0(output.dir, "CAOC_rosediagram_LuVa_backward_male_endothelial_to_endothelial.pdf"), width = 8, height = 8)
+
+components_rosediagram(df = df.plot,
+                       category = "All",
+                       n = 5)
+
+# dev.off()
+```
+
+rose diagram: Lung <- SI, female
+```{r}
+df.plot = CAOC_LuVa@net$female$backward$immune_to_endothelial
+
+components_rosediagram(df = df.plot,
+                       category = "All",
+                       n = 5)
+```
+
+
+```{r}
+CAOC_LuVa = CAOC_celltype_specificity(CAOC_LuVa, alpha = 0.05, dirs = c("backward"), verbose = FALSE)
+Summary_specificity(CAOC_LuVa, "summary")
+OC_specificity_heatmap(CAOC_LuVa)
+
+top_LuVa_female = Summary_specificity(CAOC_LuVa, "top", condition = "female")
+top_LuVa_male = Summary_specificity(CAOC_LuVa, "top", condition = "male")
+```
+
+
+## Centrality
+
+```{r}
+CAOC_SiVa <- OC_net_centrality(CAOC_SiVa)
+```
+
+
+```{r}
+CAOC_LuVa <- OC_net_centrality(CAOC_LuVa)
+```
+
+
+
+```{r}
+OC_centrality_roles(CAOC_SiVa, condition = "female")
+OC_centrality_scatter(CAOC_SiVa, condition = "female")
+```
+
+
+
+```{r}
+OC_centrality_roles(CAOC_SiVa, condition = "male")
+OC_centrality_scatter(CAOC_SiVa, condition = "male")
+```
+
+
+```{r}
+OC_molecule_hubplot(CAOC_SiVa, layer = "Receptor", condition = "female")
+OC_molecule_hubplot(CAOC_SiVa, layer = "Receptor", condition = "male")
+```
+
+
+Tree plot of the GRN connecting L-Lactic acid and VWF in the same communication (communication probability > 0.75)
+```{r}
+df.plot = CAOC_SiVa@net$female$forward$stromal_to_immune
+
+df.plot = df.plot[df.plot$Receptor == "ITGB1" & df.plot$chatP > 0.75, ]
+
+# pdf(paste0(output.dir, "CAOC_treeplot_LnVa_female_forward_LLacticacid_VWF.pdf"), width=12, height = 8)
+
+x = construct_Network_df(df = df.plot,
+                         category = "All",
+                         restrict.by = "Both")
+network_treeplot(x)
+
+# dev.off()
+```
+
+
+```{r}
+OC_centrality_roles(CAOC_LuVa, condition = "female")
+OC_centrality_scatter(CAOC_LuVa, condition = "female")
+
+# pdf(paste0(output.dir, "ResponseFig_R3_4_Heatmap.pdf"), width=12, height = 8)
+OC_centrality_roles(CAOC_LuVa, condition = "male")
+
+# pdf(paste0(output.dir, "ResponseFig_R3_4_ScatterPlot.pdf.pdf"), width=12, height = 8)
+OC_centrality_scatter(CAOC_LuVa, condition = "male")
+
+# dev.off()
+# dev.off()
+```
+
+
+```{r}
+library(ggplot2)
+d <- Export_centrality_table(CAOC_LuVa, "nodes", condition = "male",
+                             unit.type = "overall", unit = "overall")
+d$inter.share <- ifelse(d$outdeg + d$indeg > 0,
+                        (d$out.inter + d$in.inter) / (d$outdeg + d$indeg), 0)
+
+p <- ggplot(d, aes(out.share, in.share, color = organ)) +
+  geom_point(aes(size = inter.share)) +
+  ggrepel::geom_text_repel(aes(label = cell.group), size = 3, show.legend = FALSE) +
+  scale_x_continuous(labels = scales::percent) +
+  scale_y_continuous(labels = scales::percent) +
+  scale_size_continuous(range = c(2, 7), limits = c(0, 1), name = "Proportion of inter-organ communication") +
+  labs(x = "Percentage of total outgoing signal (Sender)", y = "Percentage of total incoming signal (Receiver)",
+       title = "overall (male)", color = "Organ") +
+  theme_classic()
+
+# pdf(paste0(output.dir, "CAOC_centrality_scatter_LuVa_male.pdf"), width=12, height = 8)
+print(p)
+# dev.off()
+```
+
+
+
+```{r}
+OC_molecule_hubplot(CAOC_LuVa, layer = "Receptor", condition = "female")
+
+# pdf(paste0(output.dir, "ResponseFig_R3_4_ReceptorRoute.pdf"), width=12, height = 8)
+OC_molecule_hubplot(CAOC_LuVa, layer = "Receptor", condition = "male")
+
+# dev.off()
+```
+
+
+```{r}
+# pdf(paste0(output.dir, "ResponseFig_R3_4_Change.pdf"), width=12, height = 8)
+OC_centrality_change(CAOC_LuVa) 
+
+# dev.off
+```
+
+
+
+# Pathway visualization
+
+```{r}
+df.plot = CAOC_LuVa@net$male$backward$endothelial_to_epithelial
+
+df.plot = df.plot[df.plot$LS_name %in% c("IL6", "Cholesterol", "VWF", "TNF", "S1P", "L-Kynurenine", "EDN1"), ]
+
+
+OC_riverplot(df = df.plot,
+             pref = "LS",
+             category = "All",
+             n.path = 20,
+             text.color = FALSE,
+             LS_name = TRUE)
+```
+
+
+```{r}
+df.plot = CAOC_LuVa@net$female$backward$endothelial_to_epithelial
+
+df.plot = df.plot[df.plot$LS_name %in% c("IL6", "Cholesterol", "VWF", "TNF", "S1P", "L-Kynurenine", "EDN1"), ]
+
+# pdf(paste0(output.dir, "CAOC_riverplot_LuVa_female_backward_endothelial_to_epithelial.pdf"), width=12, height = 8)
+
+OC_riverplot(df = df.plot,
+             pref = "LS",
+             category = "All",
+             n.path = 20,
+             text.color = FALSE,
+             LS_name = TRUE)
+
+# dev.off()
+```
+
+```{r}
+# setwd("~/Research_2026/OrganChat_Revision/OrganChat_0_1_2_output/HumanAtlas_2022_Science/")
+
+# saveRDS(CAOC_SiVa, "CAOC_SiVa_11032026.rds")
+# saveRDS(CAOC_LuVa, "CAOC_LuVa_11032026.rds")
+```
+
+
+## cell-type specific
+
+```{r}
+CAOC_SiVa <- CAOC_celltype_specificity(CAOC_SiVa, alpha = 0.05, dirs = "forward", verbose = FALSE)
+Summary_specificity(CAOC_SiVa, "summary")                       # 两个条件，带 condition 列
+top <- Summary_specificity(CAOC_SiVa, "top", top = 10, condition = CAOC_SiVa@conditions[1])
+top
+OC_specificity_heatmap(CAOC_SiVa)                               # 两个条件并排
+```
+
+```{r}
+# pdf(paste0(output.dir, "ResponseFig_R1_2_cell_type_specific.pdf"), width=12, height = 8)
+
+OC_pathway_specificity_plot(OC, path = top$Path[1], receiver.group = top$Receiver.group[1])
+
+# dev.off()
+```
+
+
+
+

@@ -1,0 +1,375 @@
+---
+title: "Organ–organ communication on a spatially resolved mouse embryo"
+subtitle: "Fig. 7 and its Supplementary Figures · MOSTA Stereo-seq, E16.5, 16 organs"
+date: "`r Sys.Date()`"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    theme: united
+params:
+  input.dir: "input"                  # OrganChat inputs, cell coordinates and per-cell counts
+  organchat.dir: "OrganChat_output"   # OrganChat output, <run>/<Organ1>__<Organ2>/pathways.csv.gz
+---
+
+```{r setup, include = FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", message = FALSE, warning = FALSE, fig.align = "center", dpi = 150)
+```
+
+# Setup
+
+```{r libraries}
+library(OrganChat)
+library(ggplot2)
+source("OrganChat_spatial_functions.R")
+theme_set(theme_classic())
+
+input.dir <- params$input.dir
+organchat.dir <- params$organchat.dir
+
+# OrganChat input of one organ
+organ_file <- function(o) file.path(input.dir, "organchat_inputs", paste0(gsub("[^A-Za-z0-9]+", "_", o), ".rds"))
+```
+
+The 16 organs (15 MOSTA regions with ≥ 2 cell types of ≥ 30 cells, and the pituitary), colours and labels.
+
+```{r organs}
+ORGANS15 <- c("Adrenal gland", "Brain", "Choroid plexus", "Connective tissue", "Heart", "Jaw and tooth", "Kidney",
+              "Liver", "Lung", "Meninges", "Mucosal epithelium", "Muscle", "Olfactory epithelium", "Spinal cord", "Thymus")
+ORGANS <- c(ORGANS15, "Pituitary")
+ORGAN_PAL <- setNames(c("#4E79A7","#F28E2B","#E15759","#76B7B2","#59A14F","#EDC948","#B07AA1",
+  "#FF9DA7","#9C755F","#7F7F7F","#1B9E77","#D95F02","#7570B3","#E7298A","#66A61E","#000000"), c(sort(ORGANS15), "Pituitary"))
+ORGAN_ABBR <- c(Brain = "Br", `Choroid plexus` = "CP", `Connective tissue` = "CT", Heart = "Ht", Liver = "Li",
+  Meninges = "Mn", Muscle = "Mu", Pituitary = "Pit", `Spinal cord` = "SC", Thymus = "Thy", Lung = "Lu",
+  Kidney = "Ki", `Adrenal gland` = "Ad", `Jaw and tooth` = "JT", `Mucosal epithelium` = "ME", `Olfactory epithelium` = "OE")
+```
+
+# 1. Communications between the 16 organs and their distances on the section
+
+Pathways of the 120 organ pairs (targets = marker genes). A communication is one LS–receptor pair between two cell
+groups, with the highest chatP of its pathways. Adenine → Hnrnpa2b1 (an intracellular RNA-binding protein) is removed.
+
+```{r paths}
+paths <- OC_read_paths(file.path(organchat.dir, "ooc_markers"), drop_receptors = "Hnrnpa2b1",
+                       select = c("LS", "LS_name", "Receptor", "category", "chatP", "Sender.group", "Receiver.group",
+                                  "sender_organ", "receiver_organ", "sender_type", "receiver_type"))
+comm <- OC_communications(paths)
+```
+
+Distance from a sender to a receiver: median distance of the receiver cells to the nearest sender cell.
+
+```{r section}
+cells <- fread(file.path(input.dir, "cells.csv.gz"), na.strings = c("", "NA"))
+cells[, gid := fifelse(is.na(group), NA_character_, paste(organ, group, sep = "|"))]
+geo <- OC_spatial_distance(cells)
+anchors <- OC_spatial_anchor(cells)
+comm <- merge(comm, geo$group_pairs, by = c("sender_gid", "receiver_gid"), all.x = TRUE)
+c(communications = nrow(comm), `LS-R pairs` = uniqueN(comm[, .(LS, Receptor)]))
+```
+
+Per-cell expression, log1p(counts / total counts × 10⁴), and LS and receptor levels of every cell group (mean
+expression and METAFlux flux).
+
+```{r levels}
+counts <- readRDS(file.path(input.dir, "cell_counts.rds"))
+EX <- log1p(as.matrix(t(counts)) / cells$total_counts * 1e4)
+inputs <- setNames(as.list(organ_file(ORGANS)), ORGANS)
+lev <- OC_group_levels(inputs, genes = unique(c(comm$LS, comm$Receptor)), metabolites = unique(comm$LS))
+```
+
+# 2. The 16 organs on the E16.5 section (Fig. 7a)
+
+```{r fig7a, fig.width = 4, fig.height = 5}
+OC_spatial_organ_plot(cells, anchors, ORGAN_PAL, ORGAN_ABBR)
+```
+
+# 3. The adrenal gland as a receiver in the organ network (Supplementary Fig.)
+
+Organ-level strength A → B = sum of chatP / (sender groups × receiver groups); PageRank of each organ in this
+weighted, directed network.
+
+```{r pagerank, fig.width = 4, fig.height = 3.5}
+n_groups <- geo$groups[, .N, by = organ]
+org <- comm[, .(strength = sum(chatP), n_comm = .N, n_LSR = uniqueN(paste(LS, Receptor))), by = .(sender_organ, receiver_organ)]
+org[n_groups, ns := i.N, on = .(sender_organ = organ)][n_groups, nr := i.N, on = .(receiver_organ = organ)]
+org[, strength_norm := strength / (ns * nr)]
+org <- merge(geo$organ_pairs, org, by = c("sender_organ", "receiver_organ"), all.x = TRUE)
+org[is.na(strength_norm), `:=`(strength = 0, strength_norm = 0, n_comm = 0L, n_LSR = 0L)]
+
+gph <- igraph::graph_from_data_frame(org[strength_norm > 0, .(sender_organ, receiver_organ, weight = strength_norm)],
+                                     directed = TRUE, vertices = data.table(name = ORGANS))
+cen <- data.table(organ = igraph::V(gph)$name, in_strength = igraph::strength(gph, mode = "in"),
+                  out_strength = igraph::strength(gph, mode = "out"), pagerank = igraph::page_rank(gph, weights = igraph::E(gph)$weight)$vector)
+
+cl <- copy(cen)[, organ := factor(organ, cen[order(pagerank)]$organ)]       # highest PageRank on top
+ggplot(cl, aes(pagerank, organ, fill = organ)) + geom_col(width = .75) +
+  scale_fill_manual(values = ORGAN_PAL, guide = "none") +
+  scale_x_continuous(expand = expansion(mult = c(0, .05)), n.breaks = 3) +
+  labs(x = "PageRank", y = NULL) +
+  theme(axis.text.y = element_text(face = ifelse(levels(cl$organ) == "Adrenal gland", "bold", "plain")))
+```
+
+# 4. Most communications depend on a distant source (Fig. 7b)
+
+Sender level: LS level of the sender group. Local level: mean LS level of the cells within 250 µm of the receiving
+group (per-cell expression for genes, release flux of the cell's group for metabolites). Local < sender: the
+receiver depends on a distant source.
+
+```{r local-vs-sender}
+RADIUS <- 250                                                                    # µm
+FLUX <- dcast(lev[type == "flux"][, gid := paste(organ, group, sep = "|")], gid ~ feature, value.var = "value", fill = 0)
+FLUX <- pmax(as.matrix(FLUX, rownames = "gid"), 0)
+LS_GENES <- intersect(unique(comm$LS), colnames(EX))
+XY <- as.matrix(cells[, .(x, y)]) * 1000
+gids <- unique(na.omit(cells$gid))
+dmin <- sapply(gids, function(g) RANN::nn2(XY[which(cells$gid == g), , drop = FALSE], XY, k = 1)$nn.dists[, 1])   # cells x groups
+grp_mean <- t(sapply(gids, function(g) colMeans(EX[which(cells$gid == g), LS_GENES, drop = FALSE])))
+near <- dmin <= RADIUS; has <- !is.na(cells$gid) & cells$gid %in% rownames(FLUX)
+local_gene <- t(apply(near, 2, function(k) colMeans(EX[k, LS_GENES, drop = FALSE])))
+local_flux <- t(apply(near, 2, function(k) colMeans(FLUX[cells$gid[k & has], , drop = FALSE])))
+
+cc <- comm[, .(LS, LS_name, LS_class, Receptor, sender_organ, receiver_organ, sender_gid, receiver_gid, chatP, d_median_um)]
+gc_ <- cc[LS %in% LS_GENES][, `:=`(sender_level = grp_mean[cbind(sender_gid, LS)], local_level = local_gene[cbind(receiver_gid, LS)])]
+fc_ <- cc[!LS %in% LS_GENES & LS %in% colnames(FLUX)][, `:=`(sender_level = FLUX[cbind(sender_gid, LS)], local_level = local_flux[cbind(receiver_gid, LS)])]
+stopifnot(nrow(gc_) + nrow(fc_) == nrow(cc), all(fc_$sender_level > 0))
+x <- rbind(gc_[, source := "expression"], fc_[, source := "group flux"])
+x[, local_over_sender := local_level / sender_level]
+c(communications = nrow(x), `long-range (%)` = round(100 * mean(x$local_level < x$sender_level), 1))
+```
+
+Levels divided by the highest level of the LS among its senders; communications without LS nearby are drawn at
+the lower edge.
+
+```{r fig7b, fig.width = 5.6, fig.height = 4.6}
+highlight <- data.table(LS_name = c("Pomc", "Apoa1"), sender_organ = c("Pituitary", "Liver"), receiver_organ = "Adrenal gland",
+                        txt = c("Pomc → Mc2r\npituitary → adrenal", "Apoa1 → Scarb1\nliver → adrenal"), tx = c(.11, .11), ty = c(.0015, .0052))
+lim <- c(1e-3, 1.5)
+xb <- copy(x)[, top := max(sender_level), by = LS]
+xb[, `:=`(s = sender_level / top, l = local_level / top, short = local_level >= sender_level)]
+pct <- round(100 * mean(xb$short))
+xd <- xb[order(chatP)][, `:=`(sx = pmin(pmax(s, lim[1]), lim[2]), ly = pmin(pmax(l, lim[1]), lim[2]))]
+lab <- rbindlist(lapply(seq_len(nrow(highlight)), function(i) { h <- highlight[i]      # highest-chatP row of each
+  xd[LS_name == h$LS_name & sender_organ == h$sender_organ & receiver_organ == h$receiver_organ][order(-chatP)][1][, `:=`(txt = h$txt, tx = h$tx, ty = h$ty)] }))
+ggplot(xd, aes(sx, ly)) +
+  annotate("segment", x = lim[1], y = lim[1], xend = lim[2], yend = lim[2], linetype = 2, colour = "grey40", linewidth = .4) +
+  geom_point(aes(colour = chatP), size = .25, alpha = .7, shape = 16, stroke = 0) +
+  geom_point(data = lab, shape = 21, fill = NA, colour = "black", size = 2.6, stroke = .6) +
+  geom_segment(data = lab, aes(x = sx, y = ly, xend = tx, yend = ty), colour = "grey30", linewidth = .25) +
+  geom_label(data = lab, aes(tx, ty, label = txt), size = 3, hjust = 1, border.colour = NA, fill = alpha("white", .85)) +
+  annotate("text", x = 1.4e-3, y = 1.45, label = sprintf("short-range\n(%d%%)", pct), hjust = 0, vjust = 1) +
+  annotate("text", x = 1.45, y = 1.15e-3, label = sprintf("long-range\n(%d%%)", 100 - pct), hjust = 1, vjust = 0) +
+  scale_x_log10(limits = lim, breaks = c(.001, .01, .1, 1), labels = c("0.001", "0.01", "0.1", "1"), expand = c(0, 0)) +
+  scale_y_log10(limits = lim, breaks = c(.001, .01, .1, 1), labels = c("0.001", "0.01", "0.1", "1"), expand = c(0, 0)) +
+  scale_colour_viridis_c(option = "magma", direction = -1, end = .9, breaks = c(.2, .5, .8)) +
+  coord_equal(clip = "off") +
+  labs(x = "LS at sender (relative)", y = sprintf("LS within %d µm of receiver (relative)", RADIUS))
+```
+
+# 5. Reproducibility of the communications in a second embryo (Fig. 7c)
+
+Organ-level runs on sections E1S3 and E2S5 (second embryo, 25-µm bins), 13 organs annotated on both; communications
+found on both sections.
+
+```{r fig7c, fig.width = 4.2, fig.height = 4.2}
+read_section <- function(run, section) OC_read_paths(file.path(organchat.dir, run), drop_receptors = "Hnrnpa2b1")[, .(chatP = max(chatP)),
+  by = .(LS_name, Receptor, category, sender_organ, receiver_organ)][, section := section]
+r <- rbind(read_section("ooc_organ_E1S3", "E1S3"), read_section("ooc_organ_E2S5", "E2S5"))
+w <- dcast(r, LS_name + Receptor + sender_organ + receiver_organ ~ section, value.var = "chatP", fill = 0)
+w[, found := fcase(E1S3 > 0 & E2S5 > 0, "both", E1S3 > 0, "E1S3 only", default = "E2S5 only")]
+both <- w[found == "both"]
+ct <- cor.test(both$E1S3, both$E2S5, method = "spearman", exact = FALSE)
+examples <- data.table(LS_name = c("Pomc", "Apoa1"), sender_organ = c("Pituitary", "Liver"), receiver_organ = "Adrenal gland")
+ex <- w[paste(LS_name, sender_organ, receiver_organ) %in% examples[, paste(LS_name, sender_organ, receiver_organ)]][found == "both"]
+ex[, label := paste0(LS_name, "→", Receptor, "\n", sender_organ, "→", receiver_organ)]
+ggplot(both, aes(E1S3, E2S5)) +
+  annotate("segment", x = .2, y = .2, xend = 1, yend = 1, linetype = 2, colour = "grey70", linewidth = .3) +
+  geom_point(size = 1.1, alpha = .55, colour = "#4D4D4D") +
+  geom_point(data = ex, colour = "#B2182B", size = 2.4) +
+  ggrepel::geom_text_repel(data = ex, aes(label = label), size = 3, colour = "#B2182B",
+                           min.segment.length = 0, box.padding = .6, nudge_x = -.12, seed = 1) +
+  annotate("text", x = 1, y = .2, hjust = 1, vjust = 0,
+           label = sprintf("Spearman ρ = %.2f\nn = %d communications", ct$estimate, nrow(both))) +
+  scale_x_continuous(limits = c(.2, 1), expand = expansion(mult = .02)) + scale_y_continuous(limits = c(.2, 1.02), expand = expansion(mult = .02)) +
+  coord_equal(clip = "off") + labs(x = "chatP, embryo 1 (E1S3)", y = "chatP, embryo 2 (E2S5)")
+```
+
+# 6. Two long-range inputs to the adrenal gland on the section (Fig. 7d, e)
+
+Expression smoothed over the 15 nearest cells; the arrow is labelled with the sender → receiver distance.
+
+```{r fig7de, fig.width = 5, fig.height = 5.5, out.width = "45%", fig.show = "hold", fig.cap = c("Pomc → Mc2r, pituitary → adrenal cortex (Fig. 7d)", "Apoa1 → Scarb1, liver hepatocytes → adrenal cortex (Fig. 7e)")}
+knn <- RANN::nn2(as.matrix(cells[, .(x, y)]), k = 15)$nn.idx
+dist_mm <- function(s, r) geo$group_pairs[sender_gid == s & receiver_gid == r]$d_median_um / 1000
+cortex <- geo$groups[organ == "Adrenal gland" & cell_type == "Epithelial cell", gid]
+pituitary <- geo$groups[organ == "Pituitary", gid]
+hepatocyte <- geo$groups[organ == "Liver" & cell_type == "Hepatocyte", gid]
+OC_spatial_LR_plot(cells, EX[, "Pomc"], EX[, "Mc2r"], "Pomc", "Mc2r", knn, pituitary, cortex, dist_mm(pituitary, cortex))
+OC_spatial_LR_plot(cells, EX[, "Apoa1"], EX[, "Scarb1"], "Apoa1", "Scarb1", knn, hepatocyte, cortex, dist_mm(hepatocyte, cortex))
+```
+
+# 7. The adrenal gland at four scales (Fig. 7f–m)
+
+Pathways of the 15 pairs with the adrenal gland (targets = marker genes + KEGG "Cortisol synthesis and secretion").
+Dual specificity = min(receptor level in the adrenal gland / highest other organ, LS level in the sender organ /
+highest other organ); organ level = its highest cell group. Signals with dual specificity ≥ 2 come from the liver
+and the pituitary.
+
+```{r adrenal}
+RECEIVER <- "Adrenal gland"
+ad <- OC_read_paths(file.path(organchat.dir, "ooc_adrenal"), drop_receptors = "Hnrnpa2b1")[receiver_organ == RECEIVER]
+cm <- OC_communications(ad)
+cm <- merge(cm, x[, .(LS, sender_gid, receiver_gid, local_over_sender)], by = c("LS", "sender_gid", "receiver_gid"), all.x = TRUE)
+cm <- merge(cm, geo$group_pairs[, .(sender_gid, receiver_gid, d_um = d_median_um)], by = c("sender_gid", "receiver_gid"), all.x = TRUE)
+
+# receptor specificity r_fold = adrenal level / highest other organ
+rs <- lev[type == "expression" & feature %in% cm$Receptor,
+          .(receiver_level = max(value[organ == RECEIVER]), other = max(value[organ != RECEIVER])), by = .(Receptor = feature)]
+rs[, r_fold := receiver_level / other]
+# ligand specificity l_fold = sender organ level / highest other organ
+lo <- lev[feature %in% cm$LS & (type == "expression" | value > 0)]
+lo <- lo[(feature %in% cm[LS_class == "Metabolite"]$LS) == (type == "flux"), .(v = max(value)), by = .(LS = feature, organ)]
+lo[, l_fold := v / sapply(seq_len(.N), function(i) max(c(v[-i], 0))), by = LS]
+cm <- merge(cm, rs[, .(Receptor, r_fold)], by = "Receptor")
+cm <- merge(cm, lo[, .(LS, sender_organ = organ, l_fold)], by = c("LS", "sender_organ"), all.x = TRUE)
+cm[is.na(l_fold), l_fold := 0][, spec := pmin(r_fold, l_fold)][, passed := spec >= 2]
+cm[, receiver_label := fifelse(receiver_type == "Epithelial cell", "Cortex", "Medulla*")]   # "Spinal cord neuron" = medulla
+FOCUS <- c("Liver", "Pituitary")                      # sender organs with dual specificity >= 2
+stopifnot(setequal(FOCUS, cm[passed == TRUE]$sender_organ))
+```
+
+## From the organ to the downstream genes of the adrenal cortex (Fig. 7f, h, j, l)
+
+Sender organs → adrenal gland (f); liver and pituitary cell groups → adrenal cortex and medulla (h); specific
+signals (j); receptors and steroidogenic genes in the adrenal gland (l).
+
+```{r fig7fhjl, fig.width = 8, fig.height = 12}
+groups <- geo$groups[organ %in% c(FOCUS, RECEIVER), .(gid, organ, cell_type)]
+groups[, label := fcase(organ == "Pituitary", "Pituitary\nadenohypophysis", organ == "Liver", paste("Liver", cell_type),
+                        cell_type == "Epithelial cell", "Adrenal cortex", default = "Adrenal medulla*")]
+groups[, col := c(`Pituitary\nadenohypophysis` = "#54278F", `Liver Hepatocyte` = "#E6550D", `Liver Erythrocyte` = "#A63603",
+                  `Liver Immune cell` = "#FDAE6B", `Adrenal cortex` = "#B2182B", `Adrenal medulla*` = "#2166AC")[label]]
+groups[, `:=`(hjust = fifelse(organ == "Liver", 1, 0), nudge_x = fifelse(organ == "Liver", -.18, .14),
+              nudge_y = fcase(cell_type == "Hepatocyte", -.13, cell_type == "Immune cell", .13,
+                              label == "Adrenal cortex", .07, label == "Adrenal medulla*", -.07, default = 0))]
+OC_multiscale_plot(cells, anchors, cm, receiver = RECEIVER, focus = FOCUS, expr = EX, genes = c("Mc2r", "Scarb1", "Cyp11b1", "Akr1b7"),
+                   organ_pal = ORGAN_PAL, groups = groups, receiver_pal = c(Cortex = "#B2182B", `Medulla*` = "#2166AC"),
+                   node_v = c(Pomc = .82, Apoa1 = .5, Apoa2 = .18, Mc2r = .82, Scarb1 = .36, Cortex = .82, `Medulla*` = .3),
+                   zoom_node = "Cortex")
+```
+
+## Sender organs with specific signals for the adrenal gland (Fig. 7g)
+
+Score of an organ: highest dual specificity among its signals.
+
+```{r fig7g, fig.width = 7.5, fig.height = 3.5}
+g1 <- cm[, .(score = max(spec), cls = LS_class[which.max(spec)]), by = sender_organ][order(-score)]
+g1[, org := factor(ORGAN_ABBR[sender_organ], ORGAN_ABBR[sender_organ])]
+ggplot(g1, aes(org, score)) +
+  geom_col(aes(fill = cls, alpha = score >= 2), width = .7) +
+  geom_hline(yintercept = 2, linetype = 2, linewidth = .3, colour = "grey40") +
+  annotate("text", x = nrow(g1) + .4, y = 2, label = "2×", hjust = 1, vjust = -.4, colour = "grey30") +
+  scale_fill_manual(values = OC_class_colors, name = NULL) + scale_alpha_manual(values = c(`TRUE` = 1, `FALSE` = .35), guide = "none") +
+  scale_y_continuous(expand = expansion(mult = c(0, .05))) +
+  coord_cartesian(clip = "off") + labs(x = NULL, y = "Dual specificity\n(fold)") +
+  theme(axis.text.x = element_text(face = ifelse(levels(g1$org) %in% ORGAN_ABBR[FOCUS], "bold", "plain")))
+```
+
+## Cell-group-level communication from the liver and pituitary to the adrenal gland (Fig. 7i)
+
+Total chatP between the cell groups, each LS–receptor pair counted once with its highest chatP.
+
+```{r fig7i, fig.width = 6, fig.height = 6, out.width = "45%"}
+chord_label <- function(organ, cell_type)
+  if (organ == RECEIVER) fifelse(cell_type == "Epithelial cell", "Cortex", "Medulla") else if (organ == "Pituitary") "Pit adenohyp." else paste("Liver", substr(cell_type, 1, 3))
+chord.colors <- c(`Pit adenohyp.` = "#54278F", `Liver Hep` = "#E6550D", `Liver Ery` = "#A63603", `Liver Imm` = "#FDAE6B",
+                  Cortex = "#B2182B", Medulla = "#2166AC")                        # in sector order
+OC_chorddiagram_multi(ad, senders = FOCUS, receivers = RECEIVER, label_fun = chord_label, suffix = c("", ""), order = names(chord.colors),
+                      category = "All", style = "total.chatP", intensity = "max", grid.col = chord.colors, directional = 0, direction.type = "diffHeight",
+                      link.target.prop = FALSE, big.gap = 6, transparency = .25, label.cex = 1.3, label.font = 2, title = FALSE,
+                      circle.margin = c(.6, .35, .3, .3))
+```
+
+## Signals of the liver and pituitary ranked by dual specificity (Fig. 7k)
+
+Label: distance | LS near the receiver / at the sender.
+
+```{r fig7k, fig.width = 7.5, fig.height = 7.5}
+r3 <- cm[sender_organ %in% FOCUS, .(chatP = max(chatP), d = min(d_um) / 1000, ratio = suppressWarnings(min(local_over_sender, na.rm = TRUE)),
+                                     spec = spec[1], passed = any(passed)), by = .(sender_organ, LS_name, Receptor, LS_class)][order(sender_organ, -spec)]
+r3[, x := factor(paste(sender_organ, LS_name, "→", Receptor), unique(paste(sender_organ, LS_name, "→", Receptor)))]
+r3[, note := sprintf("%.1f mm%s", d, fifelse(is.finite(ratio), sprintf(" | %.2f", ratio), ""))]
+ggplot(r3, aes(x, spec)) +
+  geom_hline(yintercept = 2, linetype = 2, linewidth = .3, colour = "grey40") +
+  geom_segment(aes(xend = x, y = 0, yend = spec, colour = LS_class, alpha = passed), linewidth = .6) +
+  geom_point(aes(colour = LS_class, alpha = passed), size = 2.4) +
+  geom_text(aes(label = note), angle = 90, hjust = -.15, size = 3, colour = "grey25") +
+  facet_grid(. ~ sender_organ, scales = "free_x", space = "free_x") +
+  scale_x_discrete(labels = function(z) sub("^\\S+ ", "", z)) +
+  scale_colour_manual(values = OC_class_colors, guide = "none") + scale_alpha_manual(values = c(`TRUE` = 1, `FALSE` = .3), guide = "none") +
+  scale_y_continuous(limits = c(0, 10), breaks = c(0, 2, 4, 6), expand = c(0, 0)) +
+  guides(y = guide_axis(cap = "both")) +
+  coord_cartesian(clip = "off") + labs(x = NULL, y = "Dual specificity\n(fold)", caption = "label: distance | ligand near receptor / at sender") +
+  theme(axis.text.x = element_text(angle = 90, hjust = 1, vjust = .5), strip.background = element_blank())
+```
+
+## Downstream targets of Pomc → Mc2r and Apoa1 → Scarb1 in the adrenal cortex (Fig. 7m)
+
+Pathways of the two signals into the adrenal cortex; * steroidogenic or KEGG "Cortisol synthesis and secretion" genes.
+
+```{r fig7m, fig.width = 9, fig.height = 3.6}
+known <- c(readLines(file.path(input.dir, "KEGG_mmu04927_genes.txt")), "Akr1b7", "Star", "Fdx1", "Hsd3b1", "Cyp11a1")
+targets <- data.table(LS_name = c(rep("Pomc", 6), rep("Apoa1", 3)),
+                      Target = c("Akr1b7", "Ctsb", "Gnas", "Cyp11b1", "Kcnk2", "Scarb1", "Zc3h7a", "Prdx2", "Scd2"))
+df.plot <- ad[receiver_type == "Epithelial cell" & ((LS_name == "Pomc" & sender_organ == "Pituitary") | (LS_name == "Apoa1" & sender_organ == "Liver"))]
+df.plot <- merge(df.plot, targets, by = c("LS_name", "Target"))[order(-chatP)][, .SD[1], by = Path]
+df.plot[, Target := paste0(Target, fifelse(Target %in% known, " *", ""))]
+OC_riverplot(df = as.data.frame(df.plot), pref = "LS", category = "All", n.path = nrow(df.plot) + 1, text.color = FALSE, LS_name = TRUE) +
+  labs(x = NULL, y = NULL) +
+  theme(axis.text.y = element_blank(), panel.grid = element_blank())
+```
+
+# 8. Optional distance adjustment of communication probabilities (Supplementary Fig.)
+
+For each signal (same LS from the same sender) the farthest receiver keeps its chatP and closer receivers are raised,
+odds' = odds · exp((d_max − d) / λ); d: distance between the cell groups on the section, λ = 5 mm.
+
+```{r distance-adjust}
+dist <- geo$group_pairs[, .(sender_gid, receiver_gid, distance = d_median_um / 1000)]       # mm
+adj <- as.data.table(OC_distance_adjust(as.data.frame(comm), as.data.frame(dist), lambda = 5,
+                                        sender = "sender_gid", receiver = "receiver_gid", ls = "LS"))
+head(adj[, .(LS_name, Receptor, sender_gid, receiver_gid, chatP, distance, distance_max, chatP_dist)])
+```
+
+```{r distance-adjust-plots, fig.width = 5.25, fig.height = 5.4, out.width = "48%", fig.show = "hold", fig.cap = c("Fgf9 from brain thalamus neurons to its 90 receiving groups, original and adjusted chatP (λ = 5 mm)", "Rank agreement of adjusted and original chatP, λ = 3–10 mm")}
+VPAL <- c(original = "#2C7BB6", adjusted = "#E66101")
+fgf <- adj[LS_name == "Fgf9" & sender_organ == "Brain" & sender_type == "Thalamus neuron"]
+fl <- rbind(fgf[, .(distance, P = chatP, v = "original")], fgf[, .(distance, P = chatP_dist, v = "adjusted")])[, v := factor(v, names(VPAL))]
+st <- fl[, { t <- cor.test(distance, P, method = "spearman", exact = FALSE); .(rho = t$estimate, p = t$p.value) }, by = v]
+fmtp <- function(p) if (p < 1e-3) "< 0.001" else paste("=", sprintf("%.2f", p))
+st[, lab := sprintf("%s: ρ = %s, P %s", fifelse(v == "original", "original", "adjusted (λ = 5 mm)"),
+                   sub("-", "−", sprintf("%.2f", round(rho, 2) + 0)), sapply(p, fmtp))]
+ggplot(fl, aes(distance, P, colour = v)) +
+  geom_point(size = 1.8, alpha = .85) +
+  geom_smooth(method = "lm", formula = y ~ x, se = TRUE, linewidth = .6, alpha = .15, aes(fill = v)) +
+  annotate("text", x = 8.2, y = c(.97, .91), label = st$lab, colour = VPAL[as.character(st$v)], hjust = 1) +
+  scale_colour_manual(values = VPAL, guide = "none") + scale_fill_manual(values = VPAL, guide = "none") +
+  scale_y_continuous(limits = c(.2, 1), breaks = c(.2, .4, .6, .8, 1)) +
+  labs(x = "Distance from sender to receiver (mm)", y = "Communication probability") +
+  theme(aspect.ratio = 1)
+
+sweep <- rbindlist(lapply(3:10, function(l) {
+  pl <- OC_distance_adjust(as.data.frame(comm), as.data.frame(dist), lambda = l, sender = "sender_gid", receiver = "receiver_gid", ls = "LS")$chatP_dist
+  data.table(lambda = l, rho = round(cor(comm$chatP, pl, method = "spearman"), 3)) }))
+ggplot(sweep, aes(lambda, rho)) + geom_line(colour = VPAL[["adjusted"]], linewidth = .5) +
+  geom_point(colour = VPAL[["adjusted"]], size = 1.8) +
+  geom_text(aes(label = sprintf("%.2f", rho)), vjust = -1, size = 3) +
+  scale_x_continuous(breaks = 3:10) + scale_y_continuous(limits = c(0, 1.05), breaks = seq(0, 1, .25)) +
+  labs(x = "λ (mm)", y = "Spearman ρ, adjusted vs original chatP") +
+  theme(aspect.ratio = 1)
+```
+
+# Session info
+
+```{r session}
+sessionInfo()
+```

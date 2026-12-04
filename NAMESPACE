@@ -47,12 +47,23 @@ export(OC_centrality_roles)
 export(OC_centrality_scatter)
 export(OC_centrality_unitheatmap)
 export(OC_chorddiagram)
+export(OC_chorddiagram_multi)
+export(OC_class_colors)
+export(OC_communications)
+export(OC_distance_adjust)
+export(OC_group_levels)
 export(OC_molecule_hubplot)
+export(OC_multiscale_plot)
 export(OC_net_centrality)
 export(OC_organ_specificity)
 export(OC_pathway_specificity_plot)
+export(OC_read_paths)
 export(OC_riverplot)
 export(OC_singledir_netanalysis)
+export(OC_spatial_LR_plot)
+export(OC_spatial_anchor)
+export(OC_spatial_distance)
+export(OC_spatial_organ_plot)
 export(OC_specificity_heatmap)
 export(OCnet0_infer)
 export(OrganChatDB_log)
@@ -110,8 +121,19 @@ importFrom(Rcpp,evalCpp)
 importFrom(SeuratObject,CreateAssay5Object)
 importFrom(boot,boot)
 importFrom(data.table,
+  ":=",
+  .N,
+  .SD,
+  CJ,
+  as.data.table,
+  copy,
+  data.table,
+  fcase,
+  fifelse,
+  fread,
   rbindlist,
   setDT,
+  setnames,
   setorder
 )
 importFrom(dplyr,
@@ -151,6 +173,8 @@ importFrom(reshape2,melt)
 importFrom(scales,rescale)
 importFrom(stats,
   aggregate,
+  ave,
+  median,
   na.omit,
   p.adjust,
   quantile,

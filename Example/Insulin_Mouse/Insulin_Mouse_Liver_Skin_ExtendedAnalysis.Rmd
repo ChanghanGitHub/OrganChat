@@ -1,0 +1,342 @@
+---
+title: "Insulin_Mouse_Liver_Skin_ExtendedAnalysis"
+author: "Changhan He"
+output: html_document
+date: "`r Sys.Date()`"
+---
+
+This extended analysis for Liver - Skin communications includes two rounds of OrganChat inference: (1) targets are the top 30 markers of each Skin cluster of both conditions; (2) targets are the top 30 markers of each Liver cluster of both conditions.
+
+Due to the large number of targets, this process can take extensive time. But you can directly load and explore the saved objects from Zenodo.
+
+```{r}
+library(OrganChat)   # also attaches Seurat, readr, forcats, dplyr, data.table
+```
+
+# Load required data & database
+
+Please set your paths below. 
+```{r}
+data.path = "your.data.path"
+output.dir = "your.output.path"
+```
+
+
+Load OCDB: the mouse OrganChatDB is part of the package
+```{r}
+OrganChatDB <- OrganChatDB_mouse   # list of the LS-R, R-SE and SE-T layers
+sapply(OrganChatDB, nrow)
+```
+
+
+Load the Seurat object, which will be stored in a list
+c("Liver", "Skin", "Adipose")
+```{r}
+organ.list = c("Liver", "Skin", "Adipose")
+condition.list = c("old_resistant", "old_sensitive", "young")
+
+UCI_Data_list <- list()
+
+for (i in 1:length(organ.list)) {
+  UCI_Data_list[[i]] = readRDS(paste0(data.path, "UCI_", organ.list[i], "_downsampled.rds"))
+}
+
+names(UCI_Data_list) = organ.list
+```
+
+Merge "old_resistant", "old_sensitive" for new "old" condition
+```{r}
+for (i in 1:3) {
+  UCI_Data_list[[i]]$condition_2 = as.character(UCI_Data_list[[i]]$condition)
+  UCI_Data_list[[i]]$condition_2[UCI_Data_list[[i]]$condition_2 == "old_resistant" | UCI_Data_list[[i]]$condition_2 == "old_sensitive"] = "old"
+}
+table(UCI_Data_list[["Skin"]]$condition_2)
+```
+
+################################################################################
+
+# Liver-Skin analysis with Skin marker genes as the targets
+
+Liver-Skin analysis with Liver marker genes as the targets can be performed using the same structure, by replacing the marker genes.
+
+## Target selection
+young
+```{r}
+Data.use.1 = subset(UCI_Data_list[["Skin"]],
+                    subset = condition_2 == "young" )
+Data.use.1 <- SetIdent(Data.use.1, value = Data.use.1$Type)
+
+# infer markers
+markers.Type <- FindAllMarkers(Data.use.1, only.pos = FALSE)
+
+# the total number of targets will be ~5N
+N = 15
+
+markers.Type %>%
+  group_by(cluster) %>%
+  dplyr::filter(avg_log2FC > 1) %>%
+  slice_head(n = N) %>%
+  ungroup() -> top.markers
+
+target.1 = unique(top.markers$gene)
+```
+
+old
+```{r}
+Data.use.1 = subset(UCI_Data_list[["Skin"]],
+                    subset = condition_2 == "old" )
+Data.use.1 <- SetIdent(Data.use.1, value = Data.use.1$Type)
+
+# infer markers
+markers.Type <- FindAllMarkers(Data.use.1, only.pos = FALSE)
+
+# the total number of targets will be ~5N
+N = 15
+
+markers.Type %>%
+  group_by(cluster) %>%
+  dplyr::filter(avg_log2FC > 1) %>%
+  slice_head(n = N) %>%
+  ungroup() -> top.markers
+
+target.2 = unique(top.markers$gene)
+```
+
+merge
+```{r}
+target = unique(c(target.1, target.2))
+length(target)
+```
+
+## CAOC analysis
+
+Setup organs & conditions
+```{r}
+# organs for validation
+S.organ = "Liver"
+R.organ = "Skin"
+
+# conditions for validation
+conditions = c("young", "old")
+```
+
+
+Create data inputs
+```{r, include=FALSE}
+organs = c(S.organ, R.organ)
+
+data.list = list()
+idents.list = list()
+conditions.list = list()
+
+for (i in 1:length(organs)) {
+
+  organ.select = organs[i]
+  # all cells of the organ; the conditions are given by condition_2
+  Data.input_organ <- UCI_Data_list[[organ.select]]
+
+  data.list[[i]] = Data.input_organ@assays$RNA@data
+
+  Idents(Data.input_organ) = Data.input_organ@meta.data$Type
+  idents.list[[i]] = Data.input_organ@active.ident
+
+  Idents(Data.input_organ) = Data.input_organ@meta.data$condition_2
+  conditions.list[[i]] = Data.input_organ@active.ident
+}
+```
+
+Create OC object
+```{r}
+CAOC = create_OrganChat(object = data.list,
+                        organs = organs,
+                        idents.list = idents.list,
+                        ComparisonAnalysis = TRUE,
+                        conditions = conditions,
+                        conditions.list = conditions.list,
+                        assay = NULL,
+                        do.sparse = T)
+```
+
+Calculate the expression level using the scRNA-seq data
+```{r}
+CAOC = CA_cal_scRNA.bygroup(object = CAOC,
+                            DB = OrganChatDB,
+                            mean_method = NULL,
+                            scale.max = 10)
+```
+
+Prepare the metabolite flux data
+```{r, include=FALSE}
+organs = CAOC@organs
+
+metalist.1 = list()
+metalist.2 = list()
+
+for (i in 1:length(organs)) {
+  organ.select = organs[i]
+  metalist.1[[i]] = read_csv( paste0(data.path, organ.select, "_flux_", conditions[1],"_ExtendedAnalysis.csv") )
+  metalist.1[[i]] <- as.data.frame(metalist.1[[i]])
+  rownames(metalist.1[[i]]) <- metalist.1[[i]][, 1]
+  metalist.1[[i]] <- metalist.1[[i]][, -1]
+
+  metalist.2[[i]] = read_csv( paste0(data.path, organ.select, "_flux_", conditions[2],"_ExtendedAnalysis.csv"))
+  metalist.2[[i]] <- as.data.frame(metalist.2[[i]])
+  rownames(metalist.2[[i]]) <- metalist.2[[i]][, 1]
+  metalist.2[[i]] <- metalist.2[[i]][, -1]
+}
+```
+
+Integrate metabolite data
+```{r}
+CAOC = CA_merge_metabolite.bygroup(object = CAOC,
+                                   metabolitedata.list.condition1 = metalist.1,
+                                   metabolitedata.list.condition2 = metalist.2,
+                                   type = "flux",
+                                   scale.max = 10)
+```
+
+Candidate LS, receptors and TFs: those with a level > 0 in at least one cell type of either organ, in either condition
+```{r}
+LS.names = c()
+DG.names = c()
+
+for (i in 1:length(conditions)) {
+
+  LS.1 = CAOC@LSdata[[i]][[1]]
+  LS.2 = CAOC@LSdata[[i]][[2]]
+
+  DG.1 = CAOC@DGdata[[i]][[1]]
+  DG.2 = CAOC@DGdata[[i]][[2]]
+
+  LS.1$sum = apply(LS.1[ , 1:(ncol(LS.1)-1)], 1, sum)
+  LS.2$sum = apply(LS.2[ , 1:(ncol(LS.2)-1)], 1, sum)
+  DG.1$sum = apply(DG.1, 1, sum)
+  DG.2$sum = apply(DG.2, 1, sum)
+
+  LS.names = unique( c(LS.names, rownames(LS.1[LS.1$sum>0, ]), rownames(LS.2[LS.2$sum>0, ])) )
+  DG.names = unique( c(DG.names, rownames(DG.1[DG.1$sum>0, ]), rownames(DG.2[DG.2$sum>0, ])) )
+}
+```
+
+Infer signaling paths
+```{r}
+CAOC = CA_net0_infer(object = CAOC,
+                     DB = OrganChatDB,
+                     LS = LS.names,
+                     receptor = DG.names,
+                     tf = DG.names,
+                     target = target)
+```
+
+Analysis: communication probability, bootstrap and eCDF p-values of each condition
+```{r}
+CAOC = CA_net_analysis(object = CAOC,
+                       K = 0.1,
+                       N = 1,
+                       R = 100,
+                       CI = 0.95,
+                       CA_cutoff_value = c(0, 0.1, 0.1, 0.1),
+                       CA_cutoff_chatP = NULL,
+                       CA_cutoff_sd = NULL,
+                       CA_cutoff_CI = 0,
+                       CA_cutoff_pval = NULL,    
+                       keep.replicates = TRUE,  
+                       seed = 1)
+```
+
+Infer DEpath (DI > 0: stronger in young)
+```{r}
+CAOC = DEpath_table(object = CAOC,
+                    Sender.group = NULL,
+                    Receiver.group = NULL,
+                    Direction = NULL,
+                    p_cutoff = NULL,
+                    sd_cutoff = NULL,
+                    DI_cutoff = NULL,
+                    top = NULL,
+                    pval_cutoff = NULL)   # new: filter on the adjusted p-values of the two conditions
+
+# save the object
+# saveRDS(CAOC, file = paste0(output.dir, "CAOC_ExtendedAnalysis_LiverSkin_v4.rds"))
+```
+
+
+## Cell-type-specific pathways: young vs old (new in v2)
+
+For each pathway into each receiver cell type, does one sender cell type dominate it? `CAOC_celltype_specificity()` pools the bootstrap results of the competing sender cell types in each condition, reusing the replicates kept by `CA_net_analysis()` (no new resampling), and calls each pool exclusive (one sender only), dominant (the leader's p <= alpha) or not specific. Forward = Liver to Skin.
+
+```{r}
+CAOC = CAOC_celltype_specificity(CAOC, alpha = 0.05, dirs = "forward", verbose = FALSE)
+Summary_specificity(CAOC, "summary")
+OC_specificity_heatmap(CAOC)
+top = Summary_specificity(CAOC, "top", condition = "young")
+head(top, 5)
+```
+
+One pathway in detail, young and old side by side: the bootstrap distribution of every competing sender cell type into one receiver cell type.
+```{r, fig.width = 10, fig.height = 4.5}
+OC_pathway_specificity_plot(CAOC, path = top$Path[1], receiver.group = top$Receiver.group[1], dir = top$dir[1])
+```
+
+
+## Pathway filtering -- liver to skin
+
+Keep the Liver -> Skin pathways with communication probability > 0.2 in at least one condition, whose LS, target and communication probability all change in the same direction between young and old (|change| > 0.05).
+```{r}
+object = CAOC
+
+list_1 = object@net[[1]]$forward
+list_2 = object@net[[2]]$forward
+list.new = list()
+
+for (i in 1:length(list_1)) {
+  df1 = list_1[[i]]
+  df2 = list_2[[i]]
+
+  df.new = df1[ , 1:10]
+  df.new$LS.value_Y = df1$LS.value
+  df.new$LS.value_O = df2$LS.value
+  df.new$Target.value_Y = df1$Target.value
+  df.new$Target.value_O = df2$Target.value
+  df.new$chatP_Y = df1$chatP
+  df.new$chatP_O = df2$chatP
+  df.new$pval.adj_Y = df1$ecdf.pval.adj   # new: adjusted p-value, young
+  df.new$pval.adj_O = df2$ecdf.pval.adj   # new: adjusted p-value, old
+
+  df.new = df.new[(df.new$chatP_Y>0.2 | df.new$chatP_O>0.2), ]
+
+  list.new[[i]] = df.new
+}
+
+pathway_YO = rbindlist(list.new)
+pathway_YO$LS.change_YO = pathway_YO$LS.value_Y - pathway_YO$LS.value_O
+pathway_YO$Target.change_YO = pathway_YO$Target.value_Y - pathway_YO$Target.value_O
+pathway_YO$chatP.change_YO = pathway_YO$chatP_Y - pathway_YO$chatP_O
+
+pathway_YO = pathway_YO[ abs(pathway_YO$LS.change_YO)>0.05 & abs(pathway_YO$chatP.change_YO)>0.05, ]
+
+pathway_YO = pathway_YO[pathway_YO$LS.change_YO*pathway_YO$chatP.change_YO>0 & pathway_YO$Target.change_YO*pathway_YO$chatP.change_YO>0, ]
+nrow(pathway_YO)
+```
+
+
+LS-receptor pairs of the selected pathways, with the direction of the LS and target change in old
+```{r}
+pathway_YO$LS_changeinOld = "up"
+pathway_YO$LS_changeinOld[pathway_YO$LS.change_YO>0] = "down"
+
+pathway_YO$Target_changeinOld = "up"
+pathway_YO$Target_changeinOld[pathway_YO$Target.change_YO>0] = "down"
+
+df = data.frame(LS_name = pathway_YO$LS_name, Receptior = pathway_YO$Receptor, 
+                Sender.group = pathway_YO$Sender.group, Receiver.group = pathway_YO$Receiver.group,
+                LS_changeinOld = pathway_YO$LS_changeinOld, Target_changeinOld = pathway_YO$Target_changeinOld)
+df = df[!duplicated(df),]
+df
+```
+
+Save the results
+```{r}
+# write.csv(pathway_YO, file = paste0(output.dir, "Liver_Skin_YoungOld_v4.csv"))
+# write.csv(df, file = paste0(output.dir, "Liver_Skin_YoungOld_LS_R_v4.csv"))
+```

@@ -1,0 +1,167 @@
+---
+title: "OrganChat inference: 16 organs of a spatially resolved mouse embryo"
+subtitle: "MOSTA Stereo-seq, E16.5 (sections E16.5_E1S3 and E16.5_E2S5) · input of Fig. 7"
+date: "`r Sys.Date()`"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    theme: united
+params:
+  input.dir: "input"                         # OrganChat inputs and targets
+  output.dir: "OrganChat_output"             # where the OrganChat output is written
+  K: 0.1                                     # Hill function
+  N: 1                                       # Hill function
+  scale.max: 10                              # LS, receptor, effector and target levels scaled to 0-10
+  cutoff_value: !r c(0, 0.2, 0.2, 0.2)       # level cutoffs of LS, receptor, signalling effector, target
+  chatP_cutoff: 0.2                          # communication probability cutoff
+---
+
+```{r setup, include = FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", message = FALSE, warning = FALSE)
+```
+
+# Setup
+
+```{r libraries}
+library(OrganChat)
+
+input.dir <- params$input.dir
+output.dir <- params$output.dir
+dir.create(output.dir, showWarnings = FALSE, recursive = TRUE)
+
+# the 15 MOSTA regions with >= 2 cell types of >= 30 cells, and the pituitary (adenohypophysis)
+organs <- c("Adrenal gland", "Brain", "Choroid plexus", "Connective tissue", "Heart", "Jaw and tooth", "Kidney",
+            "Liver", "Lung", "Meninges", "Mucosal epithelium", "Muscle", "Olfactory epithelium", "Spinal cord",
+            "Thymus", "Pituitary")
+
+# file name of an organ, e.g. "Adrenal gland" -> "Adrenal_gland"
+slug <- function(x) gsub("[^A-Za-z0-9]+", "_", x)
+
+# OrganChat input of one organ
+read_input <- function(organ, dir = "organchat_inputs") readRDS(file.path(input.dir, dir, paste0(slug(organ), ".rds")))
+```
+
+# 1. Input data
+
+* `organchat_inputs/<Organ>.rds`: OrganChat input of each of the 16 organs of section E16.5_E1S3, a list with
+  `data` (log-normalized expression, genes × cells, sparse), `idents` (cell group of every cell: `g01`, `g02`, ...),
+  `labels` (cell type of each group), `flux` (METAFlux flux of every cell group; rows: metabolites (HMDB ID),
+  columns: cell groups; not scaled, OrganChat scales the flux of the two organs of a pair together) and `targets`
+  (marker genes of the organ).
+* `organ_level_E1S3/<Organ>.rds`, `organ_level_E2S5/<Organ>.rds`: the 13 organs annotated in both sections, one
+  group per organ (`g01`), same format without flux (gene-encoded LS only). E1S3: the cells of
+  `organchat_inputs`; E2S5: the 25-µm bins (bin50) of the second embryo.
+* `targets_markers.txt`: the targets, the top-50 marker genes of every cell group (union).
+  `targets_markers_KEGG04927.txt`: the same plus the genes of KEGG "Cortisol synthesis and secretion" (mmu04927).
+
+```{r data}
+str(read_input("Adrenal gland"), max.level = 1)
+read_input("Adrenal gland")$labels
+
+targets.markers <- readLines(file.path(input.dir, "targets_markers.txt"))
+targets.adrenal <- readLines(file.path(input.dir, "targets_markers_KEGG04927.txt"))
+c(markers = length(targets.markers), markers_KEGG = length(targets.adrenal))
+```
+
+# 2. Analysis of one organ pair
+
+The OrganChat workflow for one organ pair, one condition. The order of `organs` sets the directions: `forward` =
+organ 1 → organ 2, `backward` = organ 2 → organ 1. The result is the table of pathways with communication
+probability (chatP) ≥ 0.2, one row per LS-R-SE-T pathway and pair of cell groups.
+
+```{r run-OrganChat}
+run_OrganChat <- function(organs, targets, dir = "organchat_inputs") {
+  inputs <- lapply(organs, read_input, dir = dir); names(inputs) <- organs
+  cut <- params$cutoff_value
+  # 1. OrganChat object of the two organs
+  OC <- create_OrganChat(lapply(inputs, `[[`, "data"), organs = organs, idents.list = lapply(inputs, `[[`, "idents"),
+                         ComparisonAnalysis = FALSE, do.sparse = TRUE)
+  # 2. expression of every cell group (arithmetic mean; scaled to 0-10 by the maximum over both organs)
+  OC <- cal_scRNA.bygroup(OC, DB = OrganChatDB_mouse, mean_method = "mean", scale.max = params$scale.max)
+  # 3. METAFlux flux of every cell group (scaled to 0-10 over both organs); the organ-level inputs have no flux
+  flux <- lapply(inputs, function(z) z$flux)
+  if (all(sapply(flux, function(f) !is.null(f) && nrow(f) > 0))) {
+    OC <- merge_metabolite.bygroup(OC, flux, scale.max = params$scale.max, type = "flux", single.condition = TRUE)
+  }
+  # 4. database restricted to receptors, effectors and targets above the cutoffs in at least one group of the pair
+  DG <- OC@DGdata[[1]]; mx <- pmax(apply(DG[[1]], 1, max), apply(DG[[2]], 1, max))
+  rec <- names(mx)[mx >= cut[2]]; eff <- names(mx)[mx >= cut[3]]; tg <- intersect(targets, names(mx)[mx >= cut[4]])
+  db <- lapply(OrganChatDB_mouse, as.data.frame)
+  db[[3]] <- unique(db[[3]][db[[3]]$to %in% tg & db[[3]]$from %in% eff, c("from", "to")])
+  db[[2]] <- unique(db[[2]][db[[2]]$from %in% rec & db[[2]]$to %in% db[[3]]$from, c("from", "to")])
+  db[[1]] <- db[[1]][db[[1]]$to %in% db[[2]]$from, , drop = FALSE]
+  # 5. candidate LS-R-SE-T pathways
+  OC <- OCnet0_infer(OC, DB = db, target = tg, single.condition = TRUE)
+  # 6. pathways whose LS, receptor, effector and target levels pass the cutoffs, in the two inter-organ
+  #    directions (no communication within an organ)
+  dirs <- list(forward = filter_OCnet0_onedir(OC, cutoff_value = cut, dir = "forward", single.condition = TRUE),
+               backward = filter_OCnet0_onedir(OC, cutoff_value = cut, dir = "backward", single.condition = TRUE))
+  emp <- function(k) rep(list(data.frame()), nlevels(OC@idents.list[[k]])^2)
+  OC@net[[1]] <- c(lapply(dirs, function(d) lapply(d, function(z) if (is.data.frame(z)) z else data.frame())),
+                   list(self_organ1 = emp(1), self_organ2 = emp(2)))
+  # 7. communication probability of every pathway
+  OC <- cal_netchat_prob(OC, K = params$K, N = params$N, single.condition = TRUE)
+  # 8. pathways with chatP >= cutoff, with the organ and cell type of the sender and receiver groups
+  tabs <- list()
+  for (d in c("forward", "backward")) {
+    s <- if (d == "forward") 1L else 2L; r <- 3L - s
+    nets <- OC@net[[1]][[d]]
+    for (k in seq_along(nets)) { z <- nets[[k]]; if (!is.data.frame(z) || !nrow(z)) next
+      z <- z[z$chatP >= params$chatP_cutoff, , drop = FALSE]; if (!nrow(z)) next
+      sid <- levels(OC@idents.list[[s]])[(k - 1L) %/% nlevels(OC@idents.list[[r]]) + 1L]
+      rid <- levels(OC@idents.list[[r]])[(k - 1L) %% nlevels(OC@idents.list[[r]]) + 1L]
+      z <- as.data.table(z)[, `:=`(Sender.group = sid, Receiver.group = rid, sender_organ = organs[s], receiver_organ = organs[r],
+        sender_type = inputs[[s]]$labels$cell_type[match(sid, inputs[[s]]$labels$group_id)],
+        receiver_type = inputs[[r]]$labels$cell_type[match(rid, inputs[[r]]$labels$group_id)])]
+      tabs[[length(tabs) + 1L]] <- z }
+  }
+  rbindlist(tabs, fill = TRUE)
+}
+```
+
+# 3. All organ pairs
+
+One pathway table per organ pair, `<run>/<Organ1>__<Organ2>/pathways.csv.gz` (empty when no pathway passes the
+cutoffs).
+
+```{r save-run}
+save_run <- function(run, organ.pairs, targets, dir = "organchat_inputs") {
+  for (k in seq_len(nrow(organ.pairs))) {
+    organs <- organ.pairs[k, ]
+    out <- file.path(output.dir, run, paste(slug(organs), collapse = "__"))
+    dir.create(out, recursive = TRUE, showWarnings = FALSE)
+    fwrite(run_OrganChat(organs, targets, dir), file.path(out, "pathways.csv.gz"))
+  }
+}
+```
+
+## 3.1 All 120 pairs of the 16 organs, targets = marker genes
+
+```{r run-markers}
+organ.pairs <- t(combn(organs, 2))
+save_run("ooc_markers", organ.pairs, targets.markers)
+```
+
+## 3.2 The 15 pairs with the adrenal gland, targets = marker genes + KEGG mmu04927
+
+```{r run-adrenal}
+save_run("ooc_adrenal", organ.pairs[organ.pairs[, 1] == "Adrenal gland", ], targets.adrenal)
+```
+
+## 3.3 Two embryos at the organ level: 78 pairs of the 13 shared organs on each section
+
+```{r run-organ-level}
+organs.shared <- c("Adrenal gland", "Brain", "Connective tissue", "Heart", "Jaw and tooth", "Kidney", "Liver", "Lung",
+                   "Meninges", "Mucosal epithelium", "Muscle", "Spinal cord", "Pituitary")
+organ.pairs.shared <- t(combn(organs.shared, 2))
+save_run("ooc_organ_E1S3", organ.pairs.shared, targets.adrenal, dir = "organ_level_E1S3")
+save_run("ooc_organ_E2S5", organ.pairs.shared, targets.adrenal, dir = "organ_level_E2S5")
+sapply(c("ooc_markers", "ooc_adrenal", "ooc_organ_E1S3", "ooc_organ_E2S5"), function(run) length(list.files(file.path(output.dir, run))))
+```
+
+# Session info
+
+```{r session}
+sessionInfo()
+```

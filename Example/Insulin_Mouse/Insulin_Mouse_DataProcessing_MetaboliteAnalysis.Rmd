@@ -1,0 +1,282 @@
+---
+title: "Insulin_Mouse_DataProcessing_MetaboliteAnalysis"
+author: "Changhan He"
+date: "`r Sys.Date()`"
+output: html_document
+---
+
+Data processing includes: (1) down sampling; (2) human gene conversion for flux data analysis.
+
+The raw and processed liver, skin and adipose scRNA-seq data is deposited at Gene Expression Omnibus (GEO): GSE317326 (https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE317326). The dataset will be publicly available upon publication.
+
+The required data to run the analysis can be downloaded from: https://doi.org/10.5281/zenodo.19042679.
+
+* The metabolite dictionary (`OrganChatDB_hmdb_dictionary`) and `METAFlux_lookup` come with the OrganChat package.
+
+* A seed is set before the random down-sampling. Outputs are written by setting `save.output = TRUE`.
+
+```{r}
+library(OrganChat)
+
+library(scCustomize)
+library(sceasy)
+```
+
+
+# Preparation
+
+Please set your paths below.
+```{r}
+data.path = "your.data.path"     
+save.path = "your.save.path"                   
+# save.output = TRUE  # save the down-sampled data and the flux tables
+```
+
+
+Load and scale the Seurat objects for three organs
+```{r}
+UCI_Data_list = list()
+
+organ.list = c("Liver", "Skin", "Adipose")
+condition.list = c("old_resistant", "old_sensitive", "young")
+
+for (i in 1:length(organ.list)) {
+  UCI_Data_list[[i]] <- readRDS(paste0(data.path, "UCI_", organ.list[i], ".rds"))
+}
+
+names(UCI_Data_list) = organ.list
+```
+
+
+Construct a list of condition-specific data
+```{r}
+UCI_conditionData_list <- list()
+
+for (i in 1:length(organ.list)) {
+  df.list = list(old_resistant = list(), old_sensitive = list(), young = list())
+
+  seurat.object = UCI_Data_list[[organ.list[i]]]
+
+  df.list[["old_resistant"]] = subset(seurat.object, subset = condition == "old_resistant")
+  df.list[["old_sensitive"]] = subset(seurat.object, subset = condition == "old_sensitive")
+  df.list[["young"]] = subset(seurat.object, subset = condition == "young")
+
+  UCI_conditionData_list[[i]] = df.list
+}
+names(UCI_conditionData_list) = organ.list
+```
+
+
+Number of cells per cell type and condition
+```{r}
+for (i in 1:length(UCI_conditionData_list)) {
+
+  print(table(UCI_conditionData_list[[i]]$old_resistant$Type))
+  print(table(UCI_conditionData_list[[i]]$old_sensitive$Type))
+  print(table(UCI_conditionData_list[[i]]$young$Type))
+}
+```
+
+
+
+For computation efficiency, we randomly selected 50% of the cells in clusters with >200 cells.
+For quality control purpose, we dropped the clusters with <50 cells.
+```{r}
+UCI_subset_conditionData_list = UCI_conditionData_list
+
+downsample.rate = 0.5
+mincells = 200
+cutoff_population = 50
+
+set.seed(1)   # reproducible down-sampling
+
+for (i in 1:length(UCI_conditionData_list)) {
+  for (j in 1:length(condition.list)) {
+    # select the seurat object
+    datause <- UCI_conditionData_list[[i]][[j]]
+    metause <- UCI_conditionData_list[[i]][[j]]@meta.data
+    # select clusters with >200 cells
+    cluster = names(table(datause$Type)[table(datause$Type)>mincells])
+    # down-sampling
+    cellbarcodes = colnames(datause@assays$RNA@data)
+    rownames(metause) = cellbarcodes
+    remove_cells <- c()
+    for (k in 1:length(cluster)) {
+      # cell barcodes of the down-sampled cluster
+      metause_downsample = metause[metause$Type == cluster[k], ]
+      # cells that need to be removed
+     cellbarcodes_downsample = rownames( metause_downsample[sample( nrow(metause_downsample), floor(nrow(metause_downsample)*(1-downsample.rate)) ), ] )
+      # barcodes of the cells to be removed
+      remove_cells <- c(remove_cells, cellbarcodes_downsample)
+    }
+    cellbarcodes = cellbarcodes[!(cellbarcodes %in% remove_cells)]
+    data.output = subset(datause, cells = cellbarcodes)
+    # add cell type label
+    data.output@meta.data$Type = fct_drop(data.output@meta.data$Type)
+    # select clusters with population > cutoff value
+    cluster_cutoff = names(table(data.output$Type)[table(data.output$Type)>cutoff_population])
+    data.output = subset(data.output, Type %in% cluster_cutoff)
+    data.output@meta.data$Type = fct_drop(data.output@meta.data$Type)
+    # add condition label
+    data.output@meta.data$condition = names(UCI_conditionData_list[[i]][j])
+
+    UCI_subset_conditionData_list[[i]][[j]] = data.output
+  }
+}
+```
+
+
+Merge and save
+```{r}
+for (i in 1:length(UCI_subset_conditionData_list)) {
+  merged_object <- Merge_Seurat_List(list_seurat = UCI_subset_conditionData_list[[i]])
+  if (save.output) saveRDS(merged_object, paste0(save.path, "UCI_", names(UCI_subset_conditionData_list[i]), "_downsampled.rds"))
+}
+```
+
+
+# Convert genes to human gene symbols for flux data analysis
+
+METAFlux works with human genes, so the mouse genes are converted to their human orthologs (gprofiler2, needs internet access).
+```{r}
+library(gprofiler2)
+```
+
+
+Load the Seurat object
+```{r}
+
+organ.list = c("Liver", "Skin", "Adipose")
+condition.list = c("old_resistant", "old_sensitive", "young")
+
+UCI_Data_list <- list()
+
+for (i in 1:length(organ.list)) {
+  UCI_Data_list[[i]] = readRDS(paste0(data.path, "UCI_", organ.list[i], "_downsampled.rds"))
+}
+
+names(UCI_Data_list) = organ.list
+```
+
+
+Convert the genes and create new Seurat objects
+```{r}
+for (i in 1:length(UCI_Data_list)) {
+  Data.input = UCI_Data_list[[i]]
+
+  gene.input = rownames(Data.input@assays$RNA@counts)
+  counts.input = Data.input@assays$RNA@counts
+  meta.input = Data.input@meta.data
+
+  convert.df = gorth(query = gene.input,
+                     source_organism = "mmusculus", target_organism = "hsapiens", numeric_ns = "ENTREZGENE_ACC")
+  convert.df = data.frame(input = convert.df$input, output = convert.df$ortholog_name)
+
+  # the count matrix
+  df = as.data.frame(counts.input)
+  # select the converted genes
+  df$input = rownames(df)
+  df = right_join(df, convert.df, join_by(input == input))
+  df = df[!duplicated(df$output) & !is.na(df$output), ]
+  rownames(df) = df$output
+
+  # the new count matrix
+  df = df[ , 1:(ncol(df)-2)]
+  counts.new = as.matrix(df)
+
+  # Create the new Seurat object (with converted genes)
+  options(Seurat.object.assay.version = "v5")
+  Data.output <- CreateSeuratObject(counts = counts.new, meta.data = meta.input)
+  Data.output <- NormalizeData(Data.output)
+
+  if (save.output) saveRDS(Data.output, paste0(save.path, "UCI_", names(UCI_Data_list[i]), "_downsampled_humanconverted.rds"))
+
+  UCI_Data_list[[i]] = Data.output
+}
+```
+
+
+# Metabolite flux analysis (highly recommend running the analysis using osqp 0.6 version)
+
+Solver version. We recommend osqp 0.6 (0.6.3.3), the version used with the original METAFlux package. osqp 1.x has stricter convergence checks, so it aims for higher precision but is much slower on METAFlux problems. Flux values can differ slightly between the two versions, so use the same version for all organs and conditions. Restart R and load osqp 0.6.3.3 before library(METAFlux). On Windows, Rtools is needed to install it.
+
+```{r}
+organ.list = c("Liver", "Skin", "Adipose")
+condition.list = c("old_resistant", "old_sensitive", "young")
+
+UCI_Data_list <- list()
+
+for (i in 1:length(organ.list)) {
+  UCI_Data_list[[i]] = readRDS(paste0("your.data.path/UCI_", organ.list[i], "_downsampled_humanconverted.rds"))
+}
+
+names(UCI_Data_list) = organ.list
+```
+
+
+
+Load the required libraries
+```{r message=FALSE,warning=FALSE}
+library(METAFlux)
+```
+
+
+The metabolite dictionary and the METAFlux lookup table are part of OrganChat
+```{r}
+dim(OrganChatDB_hmdb_dictionary)
+dim(METAFlux_lookup)
+```
+
+
+Metabolite flux analysis: for every organ and condition, run METAFlux and convert the flux of each cell type to the OrganChat input (one CSV per organ and condition, named "<organ>_flux_<condition>.csv")
+
+```{r, include=FALSE}
+for (i in 1:length(UCI_Data_list)) {
+  # Prepare the input RNA data
+  organ.select = names(UCI_Data_list)[i]
+  Data.input_condition1 <- subset(UCI_Data_list[[organ.select]], subset = condition == condition.list[1])
+  Data.input_condition2 <- subset(UCI_Data_list[[organ.select]], subset = condition == condition.list[2])
+  Data.input_condition3 <- subset(UCI_Data_list[[organ.select]], subset = condition == condition.list[3])
+
+  Data.input_condition1$Type <- fct_drop(Data.input_condition1$Type)
+  Data.input_condition2$Type <- fct_drop(Data.input_condition2$Type)
+  Data.input_condition3$Type <- fct_drop(Data.input_condition3$Type)
+  # Update the Active Identity
+  Data.input_condition1 <- SetIdent(Data.input_condition1, value = Data.input_condition1$Type)
+  Data.input_condition2 <- SetIdent(Data.input_condition2, value = Data.input_condition2$Type)
+  Data.input_condition3 <- SetIdent(Data.input_condition3, value = Data.input_condition3$Type)
+
+  # METAFlux analysis
+  Data.list = list(Condition1 = Data.input_condition1, Condition2 = Data.input_condition2, Condition3 = Data.input_condition3)
+  names(Data.list) = condition.list
+
+  for (j in 1:length(Data.list)) {
+    flux = run_METAFlux(Data.input = Data.list[[j]],
+                        myident = 'Type',
+                        n_bootstrap=100,
+                        seed=1,
+                        medium = human_blood)
+
+    flux = METAFlux_reformat(flux = flux,
+                             cell.types = levels(Data.list[[j]]@meta.data$Type),
+                             exclude = "None",
+                             METAFlux_lookup = METAFlux_lookup,              # packaged with OrganChat
+                             scale.method = "none")   # average flux, not scaled here; both organs are scaled together in merge_metabolite.bygroup()
+
+    output = METAFlux_convert_OrganChat(cell.types = levels(Data.list[[j]]$Type),
+                                        flux = flux,
+                                        METAFlux_lookup = METAFlux_lookup,
+                                        hmdb_dictionary = OrganChatDB_hmdb_dictionary)   # packaged with OrganChat
+
+    if (save.output) write.csv(output, file = paste0(save.path, organ.select, "_flux_", names(Data.list[j]), ".csv"),
+                               row.names = TRUE)
+  }
+}
+```
+
+
+
+
+
+
+
