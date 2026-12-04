@@ -1,0 +1,418 @@
+---
+title: "TumorMeta_Human_OC"
+author: "Changhan He"
+date: "2026-11-03"
+output: html_document
+---
+
+Visualize the data and perform OrganChat analysis between two “pseudo-organs” grouped based on cluster identity and spatial context. Group A (organ1): muscularis mucosa, peritumoral muscularis, and tumor tissue cells, while Group B (organ2): blood-containing tissue, intestinal metaplasia, lamina propria, and normal epithelium cells.
+
+The original data comes from the following paper: Sun, C., Wang, A., Zhou, Y. et al. Spatially resolved multi-omics highlights cell-specific metabolic remodeling and interactions in gastric cancer. Nat Commun 14, 2692 (2023). https://doi.org/10.1038/s41467-023-38360-5.
+
+**Changes in v2** (current OrganChat workflow; the original `TumorMeta_Sun_2023_OC.Rmd` is unchanged):
+
+* OrganChatDB and the metabolite dictionary come from the package (`OrganChatDB <- OrganChatDB_human`); `DB.path` and `Dictionary.path` are no longer needed.
+* `cal_netchat_bootstrap()` now gets the same `K = 0.1, N = 1` as `cal_netchat_prob()` (before, it used its defaults 0.5 and 2), `R = 1000` instead of 5 (with 5 replicates the smallest p-value is 1/6), and `seed = 1` for reproducible results. It adds the eCDF p-values (`ecdf.pval`, `ecdf.pval.adj`) and stability columns to every pathway; nothing is filtered (`sd_cutoff = Inf`, `pval_cutoff = NULL`).
+* The single-spot metabolite data (MSI) are passed to the bootstrap (`scMeta.list`), so metabolite LS are scored at spot resolution rather than as one value per cluster. Set `use.scMeta <- FALSE` to use the cluster-level values only.
+* New sections: table of all tested pathways with p-values, LS-receptor pairs (`OC_LSR_prob()`), network roles (`OC_net_centrality()`), cell-type-specific pathways (`OC_celltype_specificity()`, reusing the bootstrap replicates).
+* `OC@net$Condition1` is written `OC@net[[1]]` (same object).
+* `components_rosediagram()` runs only with ggplot2 ≥ 3.5.0.
+
+
+```{r}
+library(OrganChat)   # also attaches Seurat, readr, dplyr, forcats, ggalluvial
+library(dittoSeq)
+library(RColorBrewer)
+library(ggplot2)
+```
+
+
+# Preparation
+
+```{r}
+data.path = "~/Research_2025/OrganChat_v3/Nature_submission/Zenodo/TumorMeta_Sun_2023/"     # your path to the data
+output.dir = "~/Research_2025/OrganChat_v3/Nature_submission/Zenodo/TumorMeta_Sun_2023/"    # your path to the ouput folder
+
+# parameters of the communication probability and the bootstrap
+K = 0.1
+N = 1
+R = 1000      # bootstrap / permutation replicates (p-values cannot go below 1/(R+1))
+seed = 1
+
+use.scMeta = TRUE   # score metabolite LS at spot resolution in the bootstrap
+```
+
+
+Load data sets and marker gene list
+```{r, include=FALSE}
+# The two objects below contains spacial info for visualization
+seurat_MSI_DimPLot <- readRDS(paste0(data.path, "TumorMeta_Sun_2023_seurat_MSI_DimPLot.rds"))
+seurat_RNA_DimPLot <- readRDS(paste0(data.path, "TumorMeta_Sun_2023_seurat_RNA_DimPLot.rds"))
+
+# The two objects below are simplified by removing unnecessary assays for OrganChat analysis to improve computational effeciency
+seurat_MSI <- readRDS(paste0(data.path, "seurat_MSI.rds"))
+seurat_RNA <- readRDS(paste0(data.path, "seurat_RNA.rds"))
+
+seurat_RNA_markers <- read_csv(paste0(data.path, "seurat_RNA_markers.csv"))
+```
+
+################################################################################
+
+# DimPlot
+
+```{r}
+seurat_RNA_DimPLot@meta.data$cell_type = factor(seurat_RNA_DimPLot@meta.data$cell_type,
+                                                levels = c("Blood-containing tissue",
+                                                           "Intestinal metaplasia",
+                                                           "Lamina propria",
+                                                           "Normal epithelium",
+                                                           "Muscularis mucosa",
+                                                           "Peritumoral muscularis",
+                                                           "Tumor tissue"))
+
+dittoDimPlot(seurat_RNA_DimPLot,
+             var = "cell_type",
+             reduction.use = "umap",
+             size = 2,
+             do.label = F,
+             show.axes.numbers = F,
+             xlab = NULL,
+             ylab = NULL,
+             color.panel = brewer.pal(8, "Set1")[1:7])
+```
+
+
+```{r}
+seurat_RNA_DimPLot@meta.data$LRC = factor(seurat_RNA@meta.data$LRC)
+
+dittoDimPlot(seurat_RNA_DimPLot,
+             var = "LRC",
+             reduction.use = "umap",
+             size = 2,
+             do.label = F,
+             show.axes.numbers = F,
+             xlab = NULL,
+             ylab = NULL,
+             color.panel = c("#C9C9C9", "#FF3030"))
+```
+
+
+# OrganChat analysis between two assigned groups
+
+OrganChatDB (human) and the metabolite dictionary are part of the package
+```{r}
+OrganChatDB <- OrganChatDB_human
+sapply(OrganChatDB, nrow)   # LS-R, R-SE, SE-T interactions
+```
+
+
+Prepare input data sets
+```{r}
+Data_organ1 <- subset(seurat_RNA, subset = organ == "organ1")
+Data_organ2 <- subset(seurat_RNA, subset = organ == "organ2")
+
+Data_organ1@meta.data$cell_type <- fct_drop(Data_organ1@meta.data$cell_type)
+Data_organ2@meta.data$cell_type <- fct_drop(Data_organ2@meta.data$cell_type)
+
+Idents(Data_organ1) = Data_organ1@meta.data$cell_type
+Idents(Data_organ2) = Data_organ2@meta.data$cell_type
+
+data.list = list(data1 = Data_organ1@assays$RNA@data, data2 = Data_organ2@assays$RNA@data)
+idents.list = list(idents1 = Data_organ1@active.ident, idents2 = Data_organ2@active.ident)
+```
+
+
+Create OrganChat object
+```{r}
+OC = create_OrganChat(object = data.list,
+                      organs = c("organ1", "organ2"),
+                      idents.list = idents.list,
+                      ComparisonAnalysis = FALSE,
+                      assay = NULL,
+                      do.sparse = T)
+```
+
+Prepare the input scMETA data
+```{r}
+scMETA_organ1 <- subset(seurat_MSI, subset = organ == "organ1")
+scMETA_organ2 <- subset(seurat_MSI, subset = organ == "organ2")
+
+scMETA_organ1@meta.data$cell_type <- fct_drop(scMETA_organ1@meta.data$cell_type)
+scMETA_organ2@meta.data$cell_type <- fct_drop(scMETA_organ2@meta.data$cell_type)
+
+Idents(scMETA_organ1) = scMETA_organ1@meta.data$cell_type
+Idents(scMETA_organ2) = scMETA_organ2@meta.data$cell_type
+```
+
+
+Integrate scMeta data
+```{r}
+# both organs in one call, so that they share one denominator
+OC = cal_scMeta.bygroup(object = OC,
+                        scMeta.data = list(scMETA_organ1@assays$RNA@data, scMETA_organ2@assays$RNA@data),
+                        organ.name = c("organ1", "organ2"),
+                        idents = list(scMETA_organ1@active.ident, scMETA_organ2@active.ident),
+                        mean_method = NULL)
+```
+
+Use the RNA data to calculate the mean expression of the DG(downstream gene) and LS(long-range signal)
+```{r}
+OC = cal_scRNA.bygroup(object = OC,
+                       DB = OrganChatDB,
+                       mean_method = NULL,
+                       scale.max = 10)
+```
+
+Select the top markers of the "Peritumoral muscularis", "Muscularis mucosa" and "Tumor tissue"
+```{r}
+seurat_RNA_markers %>%
+  group_by(cluster) %>%
+  slice_head(n = 50) %>%
+  ungroup() -> topmarkers
+
+target =  unique( topmarkers$gene[ topmarkers$cluster %in% c("Peritumoral muscularis", "Muscularis mucosa", "Tumor tissue")] )
+# target = unique(topmarkers$gene)
+length(target)
+
+OC = OCnet0_infer(object = OC,
+                  DB = OrganChatDB,
+                  LS = NULL,
+                  receptor = NULL,
+                  se = NULL,
+                  target = target,
+                  single.condition = TRUE)
+nrow(OC@net0)
+```
+
+Filter the network
+```{r}
+OC = filter_OCnet0(object = OC, cutoff_value = c(0, 0.2, 0.2, 0.2), single.condition = TRUE)
+```
+
+Calculate the chatP
+```{r}
+OC = cal_netchat_prob(object = OC, K = K, N = N,
+                      single.condition = TRUE)
+```
+
+
+Single-spot metabolite data for the bootstrap. The matrices must have the spot barcodes of the RNA data (the bootstrap uses the spots present in both); if they do not, the cluster-level values are used.
+```{r}
+scMeta.list = NULL
+if (isTRUE(use.scMeta)) {
+  scMeta.list = list(organ1 = scMETA_organ1@assays$RNA@data,
+                     organ2 = scMETA_organ2@assays$RNA@data)
+  shared = c(organ1 = mean(colnames(Data_organ1) %in% colnames(scMeta.list$organ1)),
+             organ2 = mean(colnames(Data_organ2) %in% colnames(scMeta.list$organ2)))
+  print(shared)   # fraction of RNA spots that have metabolite data
+  if (any(shared < 0.5)) {
+    message("The MSI and RNA barcodes do not match; the bootstrap uses the cluster-level metabolite values.")
+    scMeta.list = NULL
+  }
+}
+```
+
+Bootstrap test: eCDF p-value (significance) and bootstrap interval (stability) of every pathway. Use the `K` and `N` of `cal_netchat_prob()`. Nothing is filtered here; `pval_cutoff = 0.05` would keep the significant pathways only.
+```{r}
+OC = cal_netchat_bootstrap(object = OC, R = R, K = K, N = N,
+                           sd_cutoff = Inf, p_cutoff = NULL, pval_cutoff = NULL,
+                           scMeta.list = scMeta.list, seed = seed,
+                           single.condition = TRUE)
+```
+
+
+All tested pathways with their statistics
+```{r}
+tab <- OC@options$ecdf.pvalue$table
+table(direction = tab$dir, significant = tab$ecdf.pval.adj <= 0.05)
+table(LS.source = tab$LS.source)   # where each LS value comes from: RNA, scMeta (spot level) or LSdata (cluster level)
+
+head(tab[order(tab$ecdf.pval, -tab$chatP.ecdf),
+         c("dir", "Sender.group", "Receiver.group", "LS_name", "Receptor", "SE", "Target",
+           "chatP.ecdf", "ecdf.pval", "ecdf.pval.adj", "chatP.ecdf.cv")], 10)
+
+# write.csv(tab, paste0(output.dir, "TumorMeta_Sun_2023_OC_pathways_v2.csv"), row.names = FALSE)
+```
+
+
+LS-receptor pairs: communication probability of every LS-R pair (saved in OC@options$LSR)
+```{r}
+OC <- OC_LSR_prob(OC, DB = OrganChatDB, K = K, N = N)
+LSR_table <- Export_LSR_table(OC, chatP_cutoff = NULL)
+head(LSR_table)
+```
+
+
+# Visualization
+
+river plot: organ1 (Muscularis mucosa) -> organ1 (Tumor tissue), self communication
+```{r}
+df.plot = OC@net[[1]]$self_organ1$`organ1_Muscularis mucosa_to_Tumor tissue`
+
+OC_riverplot(df = df.plot,
+             pref = "LS",
+             category = "All",
+             n.path = 10,
+             text.color = FALSE,
+             LS_name = TRUE)
+```
+
+
+river plot: organ2 (Intestinal metaplasia) -> organ1 (Tumor tissue)
+```{r}
+df.plot = OC@net[[1]]$backward$`Intestinal metaplasia_to_Tumor tissue`
+
+OC_riverplot(df = df.plot,
+             pref = "chatP",
+             category = "All",
+             n.path = 10,
+             text.color = FALSE,
+             LS_name = TRUE)
+```
+
+
+river plot: organ2 (Normal epithelium) -> organ1 (Tumor tissue)
+```{r}
+df.plot = OC@net[[1]]$backward$`Normal epithelium_to_Tumor tissue`
+
+OC_riverplot(df = df.plot,
+             pref = "chatP",
+             category = "All",
+             n.path = 10,
+             text.color = FALSE,
+             LS_name = TRUE)
+```
+
+
+river plot: organ1 (Peritumoral muscularis) -> organ1 (Tumor tissue), self communication
+```{r}
+df.plot = OC@net[[1]]$self_organ1$`organ1_Peritumoral muscularis_to_Tumor tissue`
+
+OC_riverplot(df = df.plot,
+             pref = "LS",
+             category = "All",
+             n.path = 10,
+             text.color = FALSE,
+             LS_name = TRUE)
+```
+
+
+chord diagram: average weight (average communication probability) of LS-T pathways in organ2 -> organ1 communication on cluster level.
+```{r}
+OC_chorddiagram(object = OC,
+                net = OC@net[[1]]$backward, # a list of sig network of one direction
+                dir = "backward",
+                category = "All",
+                style = "ave.weight")
+```
+
+
+chord diagram: average weight (average communication probability) of LS-T pathways in organ1 -> organ1 communication on cluster level.
+```{r}
+OC_chorddiagram(object = OC,
+                net = OC@net[[1]]$self_organ1, # a list of sig network of one direction
+                dir = "self_organ1",
+                category = "All",
+                style = "ave.weight")
+```
+
+
+
+bubble heat map: organ2 -> organ1 communication
+```{r}
+OC_bubbleheatmap(object = OC,
+                net = OC@net[[1]]$backward, # a list of sig network of one direction
+                dir = "backward",
+                category = "All",
+                size = "total.counts",
+                color = "total.chatP")
+```
+
+
+bubble heat map: organ1 -> organ1 communication
+```{r}
+OC_bubbleheatmap(object = OC,
+                net = OC@net[[1]]$self_organ1, # a list of sig network of one direction
+                dir = "self_organ1",
+                category = "All",
+                size = "total.counts",
+                color = "total.chatP")
+```
+
+
+bubble heat map: organ2 -> organ2 communication
+```{r}
+OC_bubbleheatmap(object = OC,
+                net = OC@net[[1]]$self_organ2, # a list of sig network of one direction
+                dir = "self_organ2",
+                category = "All",
+                size = "total.counts",
+                color = "total.chatP")
+```
+
+
+tree plot of the selected GRN in organ1 (Tumor tissue) -> organ1 (Tumor tissue) communication
+```{r}
+df.plot = OC@net[[1]]$self_organ1$`organ1_Tumor tissue_to_Tumor tissue`
+x = construct_Network_df(df = df.plot,
+                         category = "All",
+                         restrict.by = "Both")
+network_treeplot(x)
+```
+
+
+rose diagram: signaling inflow/outflow of organ2 (Normal epithelium) -> organ1 (Tumor tissue) communication (needs ggplot2 >= 3.5.0)
+```{r}
+if (packageVersion("ggplot2") >= "3.5.0") {
+  components_rosediagram(df = OC@net[[1]]$backward$`Normal epithelium_to_Tumor tissue`,
+                         category = "All",
+                         n = 5)
+}
+```
+
+
+# Network roles of the cell types
+
+`OC_net_centrality()` builds a network whose nodes are the `organ:cell type` groups (all four directions) and computes the role of every node: Sender (outgoing strength), Receiver (incoming strength), Mediator (betweenness) and Influencer (information centrality), with bootstrap intervals and a p-value against random cells. It reuses the replicates of `cal_netchat_bootstrap()` (no new resampling).
+```{r}
+OC <- OC_net_centrality(OC, verbose = FALSE)
+Summary_centrality(OC, "roles", top = 3)
+Summary_centrality(OC, "organ")
+Summary_centrality(OC, "molecule", top = 10)
+```
+
+```{r}
+OC_centrality_roles(OC)
+OC_centrality_scatter(OC)
+OC_centrality_organbar(OC)
+OC_molecule_hubplot(OC, layer = "Receptor")
+```
+
+Receptors of the pathways received by the tumor tissue
+```{r}
+OC_molecule_hubplot(OC, layer = "Receptor", scope = "organ1:Tumor tissue")
+```
+
+
+# Cell-type-specific pathways into the tumor tissue
+
+Which sender cell type dominates each pathway into each receiver cell type? Here the directions that end in organ1 (organ2 -> organ1 and organ1 -> organ1). The replicates of `cal_netchat_bootstrap()` are reused.
+```{r}
+OC <- OC_celltype_specificity(OC, alpha = 0.05, dirs = c("backward", "self_organ1"), verbose = FALSE)
+Summary_specificity(OC, "summary")
+top <- Summary_specificity(OC, "top", top = 10)
+top
+OC_specificity_heatmap(OC)
+```
+
+The pathway at the top: bootstrap distribution of every competing sender into its receiver cell type, and the same pathway into every receiver cell type
+```{r, fig.width = 7, fig.height = 4.5}
+OC_pathway_specificity_plot(OC, path = top$Path[1], receiver.group = top$Receiver.group[1], dir = top$dir[1])
+OC_pathway_specificity_plot(OC, path = top$Path[1], dir = top$dir[1], type = "heatmap")
+```
+
+
+Save the object
+```{r}
+# saveRDS(OC, paste0(output.dir, "TumorMeta_Sun_2023_OC_v2.rds"))
+```
