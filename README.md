@@ -38,9 +38,13 @@ from: <https://doi.org/10.5281/zenodo.19042679>.
 
 ## Tutorials
 
-[Inferring, analyzing, and comparing the organ-organ communication (OOC)
-between different conditions using
-OrganChat.](https://htmlpreview.github.io/?https://github.com/ChanghanGitHub/OrganChat/blob/master/vignettes/Comparison_Analysis_Tutorial.html) (The total running time on the test data should take 5-10 minutes.)
+The three tutorials below use the mouse insulin-resistance data (liver, skin and adipose tissue; GEO: GSE317326), available on Zenodo: <https://doi.org/10.5281/zenodo.19042679>. To run quickly, each organ keeps 3 cell types, and the targets are the top marker genes of these cell types.
+
+1) [Single-condition analysis: liver-adipose communication in young mice.](https://htmlpreview.github.io/?https://github.com/ChanghanGitHub/OrganChat/blob/master/vignettes/Tutorial_SingleCondition_InsulinMouse.nb.html)
+
+2) [Comparison analysis: liver-adipose communication in insulin-sensitive vs. insulin-resistant old mice.](https://htmlpreview.github.io/?https://github.com/ChanghanGitHub/OrganChat/blob/master/vignettes/Tutorial_Comparison_InsulinMouse.nb.html)
+
+3) [Multi-organ analysis: liver, skin and adipose tissue in young vs. insulin-resistant old mice.](https://htmlpreview.github.io/?https://github.com/ChanghanGitHub/OrganChat/blob/master/vignettes/Tutorial_MultiOrgan_InsulinMouse.nb.html)
 
 [Inference of the metabolite flux level via the integrated METAFlux
 module.](https://htmlpreview.github.io/?https://github.com/ChanghanGitHub/OrganChat/blob/master/vignettes/MetaboliteFlux_Analysis_Tutorial.html) (The total running time on the test data should take 10-15 minutes.)
