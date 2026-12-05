@@ -46,11 +46,7 @@ The three tutorials below use the mouse insulin-resistance data (liver, skin and
 
 3) [Multi-organ analysis: liver, skin and adipose tissue in young vs. insulin-resistant old mice.](https://htmlpreview.github.io/?https://github.com/ChanghanGitHub/OrganChat/blob/master/vignettes/Tutorial_MultiOrgan_InsulinMouse.nb.html)
 
-[Inference of the metabolite flux level via the integrated METAFlux
-module.](https://htmlpreview.github.io/?https://github.com/ChanghanGitHub/OrganChat/blob/master/vignettes/MetaboliteFlux_Analysis_Tutorial.html) (The total running time on the test data should take 10-15 minutes.)
-
 ## Examples
-
 ### Benchmarking and perturbation-based validation using a spatial multi-omics human gastric cancer dataset: [link to the folder](Example/TumorMeta_Sun_2023)
 
 1)  [Organ-organ communicarion analysis between two
