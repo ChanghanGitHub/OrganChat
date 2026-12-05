@@ -38,7 +38,7 @@ from: <https://doi.org/10.5281/zenodo.19042679>.
 
 ## Tutorials
 
-The three tutorials below use the mouse insulin-resistance data (liver, skin and adipose tissue; GEO: GSE317326), available on Zenodo: <https://doi.org/10.5281/zenodo.19042679>. To run quickly, each organ keeps 3 cell types, and the targets are the top marker genes of these cell types.
+The three tutorials below use the mouse insulin-resistance data (liver, skin and adipose tissue; GEO: GSE317326), available on Zenodo: <https://doi.org/10.5281/zenodo.19042678>. To run quickly, each organ keeps 3 cell types, and the targets are the top marker genes of these cell types.
 
 1) [Single-condition analysis: liver-adipose communication in young mice.](https://htmlpreview.github.io/?https://github.com/ChanghanGitHub/OrganChat/blob/master/vignettes/Tutorial_SingleCondition_InsulinMouse.nb.html)
 

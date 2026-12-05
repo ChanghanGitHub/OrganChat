@@ -1,0 +1,562 @@
+
+# Setup
+
+```{r libraries}
+library(OrganChat)     # also attaches Seurat, readr, forcats and ggalluvial (and Matrix, dplyr, data.table)
+library(ggplot2)
+library(Matrix)
+library(Seurat)
+library(dplyr)
+```
+
+```{r data}
+df <- as.data.frame(read_csv("./Ct Ion Counts.csv", show_col_types = FALSE))
+rna <- read_csv("./pan-organ transporter counts.csv", show_col_types = FALSE)
+
+df[c('Name', 'ColonicVein_120min_Ct1', 'EarVein_120min_Ct1', 'FemoralVein_120min_Ct1', 'HepaticVein_120min_Ct1', 'JugularVein_120min_Ct1', 'PortalVein_120min_Ct1', 'RenalVein_120min_Ct1', 'SplenicVein_120min_Ct1', 'LeftVentricle_120min_Ct1', 'CoronarySinus_120min_Ct1')] -> df
+names(df)[names(df) == "ColonicVein_120min_Ct1"] <- "Colon"
+names(df)[names(df) == "EarVein_120min_Ct1"] <- "Ear (Skin)"
+names(df)[names(df) == "FemoralVein_120min_Ct1"] <- "Leg (Muscle)"
+names(df)[names(df) == "HepaticVein_120min_Ct1"] <- "Liver"
+names(df)[names(df) == "JugularVein_120min_Ct1"] <- "Head (Brain)"
+names(df)[names(df) == "PortalVein_120min_Ct1"] <- "Intestine"
+names(df)[names(df) == "RenalVein_120min_Ct1"] <- "Kidney"
+names(df)[names(df) == "SplenicVein_120min_Ct1"] <- "Spleen"
+names(df)[names(df) == "LeftVentricle_120min_Ct1"] <- "Lung"
+names(df)[names(df) == "CoronarySinus_120min_Ct1"] <- "Heart"
+sub(" isomer", "", df$Name) -> df$Name
+rownames(df) <- df[, 1]
+df <- df[, -1]
+df <- log1p(df %>% mutate(across(everything(), ~ (. / sum(.)) * 10000)))
+# df <- df %>%
+#   rownames_to_column(var = "Name") %>%
+#   inner_join(OrganChatDB_hmdb_dictionary, by = "Name") %>%
+#   group_by(ID) %>%
+#   filter(n() == 1) %>% 
+#   ungroup() %>%
+#   select(-Name) %>%
+#   column_to_rownames(var = "ID")
+
+df <- df %>%
+  # 1. 轉成一般欄位
+  rownames_to_column(var = "Name") %>%
+  
+  # 2. 【核心防錯 1】檢查字典：如果同一個 Name 有多個 ID，直接在字典裡剔除它
+  # 這樣可以確保一對多的狀況不會發生
+  inner_join(
+    OrganChatDB_hmdb_dictionary, # %>% 
+    #   group_by(Name) %>% 
+    #   filter(n() == 1) %>% 
+    #   ungroup(), 
+    by = "Name", relationship = "many-to-many"
+  ) %>%
+  
+  # 3. 【核心防錯 2】檢查結果：如果多個舊 Name 對應到同一個新 ID，整組刪除（你上一題的需求）
+  group_by(ID) %>%
+  filter(n() == 1) %>% 
+  ungroup() %>%
+  
+  # 4. 清理並還原為 Row Names
+  select(-Name) %>%
+  column_to_rownames(var = "ID")
+
+rna <- rna %>% filter(!tissue %in% c('KIDNEY-MED', 'WAT'))
+rna[c('gene_Symbol', 'tissue', '1_Chow')] -> rna
+sub("LARGE", "Colon", rna$tissue) -> rna$tissue
+sub("SKIN", "Ear (Skin)", rna$tissue) -> rna$tissue
+sub("MUSCLE", "Leg (Muscle)", rna$tissue) -> rna$tissue
+sub("LIVER", "Liver", rna$tissue) -> rna$tissue
+sub("SMALL", "Intestine", rna$tissue) -> rna$tissue
+sub("KIDNEY-CORTEX", "Kidney", rna$tissue) -> rna$tissue
+sub("SPLEEN", "Spleen", rna$tissue) -> rna$tissue
+sub("LUNG", "Lung", rna$tissue) -> rna$tissue
+sub("HEART", "Heart", rna$tissue) -> rna$tissue
+```
+
+```{r preprocessing}
+row_factor <- as.factor(rna$tissue)
+col_factor <- as.factor(rna$gene_Symbol)
+sparse_mat <- sparseMatrix(
+  j = as.integer(row_factor),
+  i = as.integer(col_factor),
+  x = rna$'1_Chow',
+  dimnames = list(levels(col_factor), levels(row_factor))
+)
+
+# suffixes <- c("_rep1", "_rep2", "_rep3")
+# matrix_list <- lapply(suffixes, function(sfx) {
+#   mat_copy <- sparse_mat
+#   colnames(mat_copy) <- paste0(colnames(mat_copy), sfx)
+#   return(mat_copy)
+# })
+# sparse_mat <- do.call(cbind, matrix_list)
+
+seurat_object <- CreateSeuratObject(
+  counts = sparse_mat,
+  project = "MyProject",
+  min.cells = 1,
+  min.features = 1
+)
+seurat_object <- NormalizeData(
+  seurat_object, 
+  normalization.method = "LogNormalize", 
+  scale.factor = 10000
+)
+
+seurat_object$organ <- colnames(seurat_object)
+Idents(seurat_object) <- "organ"
+seurat_object$orig.ident <- seurat_object$organ
+seurat_object$condition <- "Chow"
+
+read_flux <- function(organ) {
+  df[organ]
+}
+
+get_inputs <- function(organs) {
+  data.list <- list(); idents.list <- list(); conditions.list <- list()
+  for (i in seq_along(organs)) {
+    d <- subset(seurat_object, subset = organ == organs[i])
+    data.list[[i]] <- d@assays$RNA$data
+    Idents(d) <- d@meta.data$organ
+    idents.list[[i]] <- d@active.ident
+    Idents(d) <- d@meta.data$condition
+    conditions.list[[i]] <- d@active.ident
+  }
+  list(data = data.list, idents = idents.list, conditions = conditions.list)
+}
+
+tmp <- OrganChatDB_mouse
+tmp[[1]] <- tmp[[1]] %>% mutate(across(c(from, to, path), toupper))
+```
+
+```{r createOC}
+n.targets <- 50
+R <- 1000
+K <- 0.5
+N <- 2
+seed <- 1
+run.GO <- TRUE
+
+result_list <- c()
+result <- NULL
+for(senderOrgan in colnames(df)){
+for(receiverOrgan in colnames(seurat_object)){
+    if(senderOrgan==receiverOrgan){next}
+organs <- c(senderOrgan, receiverOrgan)
+inp <- get_inputs(organs)
+OC <- create_OrganChat(object = inp$data, organs = organs, idents.list = inp$idents, ComparisonAnalysis = FALSE)
+
+OC <- merge_metabolite.bygroup(OC, metabolitedata.list = lapply(organs, read_flux),
+                               type = "amount", scale.max = NULL)
+
+object <- OC
+DB <- tmp
+mean_method <- 'mean'
+scale.max <- NULL
+single.condition <- TRUE
+
+# "FALSE" is designed mainly for the CAOC
+if(isTRUE(single.condition)){
+    con.layer = 1
+}else{
+    con.layer = 2
+}
+for (i in 1:2) {
+
+    organ.select = object@organs[i]
+    idents.select = object@idents.list[[i]]
+    data.select = object@data.list[[i]]
+
+    # find the cell barcodes of organ1 and organ2
+    celluse <- names(idents.select)
+    # find all the genes that will be used
+    geneuse <- rownames(data.select)
+
+    meanExpr.df = cal_meanExpr(data = data.select,
+                                celluse = celluse,
+                                geneuse = geneuse,
+                                idents = idents.select,
+                                mean_method = mean_method)
+
+    object@DGdata[[1]][[organ.select]] = meanExpr.df
+}
+OC <- object
+object <- OC
+DB <- tmp
+LS = NULL
+receptor = NULL
+tf = NULL
+target = NULL
+single.condition = TRUE
+hmdb_dictionary = OrganChatDB_hmdb_dictionary
+
+# "FALSE" is designed mainly for the CAOC
+if( isTRUE(single.condition) ){
+    con.layer = 1
+    LS.list <- intersect( rownames(object@LSdata[[con.layer]][[1]]), rownames(object@LSdata[[con.layer]][[2]]) )
+    DG.list <- intersect( rownames(object@DGdata[[con.layer]][[1]]), rownames(object@DGdata[[con.layer]][[2]]) )
+}else{
+    # (the earlier version passed four vectors to intersect(), which only takes two)
+    LS.list <- Reduce(intersect, list(rownames(object@LSdata[[1]][[1]]), rownames(object@LSdata[[1]][[2]]),
+                                    rownames(object@LSdata[[2]][[1]]), rownames(object@LSdata[[2]][[2]])))
+    DG.list <- Reduce(intersect, list(rownames(object@DGdata[[1]][[1]]), rownames(object@DGdata[[1]][[2]]),
+                                    rownames(object@DGdata[[2]][[1]]), rownames(object@DGdata[[2]][[2]])))
+}
+
+name.list <- unique(c(LS.list, DG.list))
+
+# filter the database
+Role <- c("LS", "Receptor", "TF", "Target")
+
+DB[[1]] = DB[[1]][ (DB[[1]]$from %in% name.list)&(DB[[1]]$to %in% name.list) , c("from", "to", "category", "id")]
+colnames(DB[[1]])[1:2] <- c(Role[1], Role[2])
+
+SigPath <- DB[[1]]
+
+if(!is.null(receptor)){
+    SigPath <- SigPath[ (SigPath$Receptor %in% receptor) , ]
+}
+
+if(nrow(SigPath)==0){
+    stop("No signal network inferred")
+}
+
+SigPath = SigPath[ , c("LS", "Receptor", "category", "id")]
+
+# remove pathways with duplicated genes: keep the rows whose four components are all different
+# (compared as the character strings apply() compared, NA equal to NA as duplicated() does)
+g <- lapply(SigPath[ , 1:2], as.character)
+same <- function(a, b) (!is.na(a) & !is.na(b) & a == b) | (is.na(a) & is.na(b))
+has.dup <- same(g[[1]], g[[2]])
+SigPath = SigPath[!has.dup, c("LS", "Receptor", "category", "id")]
+SigPath = SigPath[!duplicated(SigPath), ]
+
+SigPath$Path <- paste(SigPath$LS, SigPath$Receptor, sep="*")
+SigPath <- SigPath[!duplicated(SigPath$Path), ]
+
+if(nrow(SigPath)==0){
+    stop("No signal network inferred")
+}
+
+# find the metabolite name: the first dictionary entry of each ID; the LS itself when none
+dict.id <- hmdb_dictionary[[1]]
+dict.name <- hmdb_dictionary[[2]]
+first <- !duplicated(dict.id)
+LS_name <- dict.name[first][ match(SigPath$LS, dict.id[first]) ]
+miss <- is.na(LS_name)
+LS_name[miss] <- SigPath$LS[miss]
+SigPath$LS_name <- LS_name
+rownames(SigPath) <- NULL
+
+object@net0 <- SigPath
+
+OC <- object
+custom_filter_OCnet0_onedir <- function(object, cutoff_value = NULL, dir = NULL, single.condition = TRUE){
+
+  # "FALSE" is designed mainly for the CAOC
+  if(isTRUE(single.condition)){
+    con.layer = 1
+  }else{
+    con.layer = 2
+  }
+
+  # check input 'dir'
+  if( dir!="forward" & dir!="backward" & dir!="self_organ1" & dir!="self_organ2"){
+    stop("The input 'dir' should be 'forward', 'backward', 'self_organ1', or 'self_organ2'.")
+  }
+
+  # check input 'cutoff_value'
+  if(is.null(cutoff_value)){ cutoff_value = c(0,0,0,0) }
+  if( length(cutoff_value)!=4 ){
+    stop("The input 'cutoff_value' should be a 1x4 vector.")
+  }
+
+  # save the results
+  net.list <- list()
+
+  # assign organs & cluster labels based on the direction
+  if( dir=="forward" ){
+    S.organ <- object@organs[1] # from organ1 (Metabolite) to organ2 (RNA)
+    R.organ <- object@organs[2]
+  } else if( dir=="backward" ){
+    S.organ <- object@organs[2] # from organ2 (Metabolite) to organ1 (RNA)
+    R.organ <- object@organs[1]
+  } else if( dir=="self_organ1" ){
+    S.organ <- object@organs[1]
+    R.organ <- object@organs[1]
+  } else if( dir=="self_organ2" ){
+    S.organ <- object@organs[2]
+    R.organ <- object@organs[2]
+  }
+  S.group <- levels(object@idents.list[[S.organ]])
+  R.group <- levels(object@idents.list[[R.organ]])
+
+  k = 1
+  name = c()
+
+  if( dir %in% c("forward", "backward") ){
+    for (i in 1:length(S.group)) {
+      for (j in 1:length(R.group)) {
+        # sender and receiver groups
+        sender = S.group[i]
+        receiver = R.group[j]
+
+        # LS data for the sender and receiver groups
+        LSdata.s = data.frame(LS = rownames(object@LSdata[[con.layer]][[S.organ]]),
+                              LS.value_s = object@LSdata[[con.layer]][[S.organ]][ , sender],
+                              Type_s =  object@LSdata[[con.layer]][[S.organ]][ , "Type"])
+
+        LSdata.r = data.frame(LS = rownames(object@LSdata[[con.layer]][[R.organ]]),
+                              LS.value_r = object@LSdata[[con.layer]][[R.organ]][ , receiver],
+                              Type_r =  object@LSdata[[con.layer]][[R.organ]][ , "Type"])
+
+        LSdata.df <- inner_join(LSdata.s, LSdata.r, by = join_by(LS), relationship = "many-to-many")
+
+        # for flux data, sender--release, receiver--uptake
+        LSdata.flux <- LSdata.df[ LSdata.df$Type_s == "flux" & LSdata.df$Type_r == "flux" &
+                                    LSdata.df$LS.value_s > 0 & LSdata.df$LS.value_r < 0 , ]
+        LSdata.amount <- LSdata.df[ LSdata.df$Type_s == "amount" & LSdata.df$Type_r == "amount", ]
+
+        if( nrow(LSdata.flux)==0 & nrow(LSdata.amount)==0 ){
+          net.list[[k]] = list()
+          name = c(name, paste0(sender,"_to_", receiver))
+          k = k+1
+          next
+        }
+
+        if( nrow(LSdata.flux)>0 & nrow(LSdata.amount)>0 ){
+          LSdata.df = rbind(LSdata.flux, LSdata.amount)
+        }else if( nrow(LSdata.flux)>0 ){
+          LSdata.df = LSdata.flux
+        }else if( nrow(LSdata.amount)>0 ){
+          LSdata.df = LSdata.amount
+        }
+
+        LSdata.df$LS.value = LSdata.df$LS.value_s - LSdata.df$LS.value_r
+        LSdata.df = LSdata.df[ , c("LS", "LS.value")]
+
+        LSdata.df <- LSdata.df[ LSdata.df$LS.value >= cutoff_value[1] , ] # nrow can be 0
+
+        if( nrow(LSdata.df)==0 ){
+          net.list[[k]] = list()
+          name = c(name, paste0(sender,"_to_", receiver))
+          k = k+1
+          next
+        }
+
+        # expression data for the R, TF, T in the receiver group
+        DGdata <- data.frame(DG = rownames(object@DGdata[[con.layer]][[R.organ]]),
+                             Value = object@DGdata[[con.layer]][[R.organ]][ , receiver])
+        DGdata.r <- DGdata[ DGdata$Value >= cutoff_value[2] , ]
+
+        if( nrow(DGdata.r)==0 ){
+          net.list[[k]] = list()
+          name = c(name, paste0(sender,"_to_", receiver))
+          k = k+1
+          next
+        }
+
+        colnames(DGdata.r) = c("Receptor", "Receptor.value")
+
+        # filter the net0
+        net.filtered <- object@net0
+        net.filtered$Sender.group <- sender
+        net.filtered$Receiver.group <- receiver
+        net.filtered <- net.filtered[ net.filtered$LS %in% LSdata.df$LS &
+                                        net.filtered$Receptor %in% DGdata.r$Receptor , ]
+        # combine net.filtered and the data
+        net.filtered <- left_join(net.filtered, LSdata.df, by = join_by(LS), relationship = "many-to-many")
+        net.filtered <- left_join(net.filtered, DGdata.r, by = join_by(Receptor), relationship = "many-to-many")
+
+        # add the data frame to the object
+        net.filtered = net.filtered[!duplicated(net.filtered), ]
+        net.list[[k]] = net.filtered
+        name = c(name, paste0(sender,"_to_", receiver))
+        k = k+1
+      }
+    }
+  }else if( dir %in% c("self_organ1", "self_organ2") ){
+    for (i in 1:length(S.group)) {
+      for (j in 1:length(R.group)) {
+        # sender and receiver groups
+        sender = S.group[i]
+        receiver = R.group[j]
+
+        # LS data for the sender and receiver groups
+        LSdata.s = data.frame(LS = rownames(object@LSdata[[con.layer]][[S.organ]]),
+                              LS.value_s = object@LSdata[[con.layer]][[S.organ]][ , sender],
+                              Type_s =  object@LSdata[[con.layer]][[S.organ]][ , "Type"])
+        LSdata.df = LSdata.s
+        # for flux data, sender--release, receiver--0
+        LSdata.flux <- LSdata.df[ LSdata.df$Type_s == "flux" & LSdata.df$LS.value_s > 0, ]
+        LSdata.amount <- LSdata.df[ LSdata.df$Type_s == "amount", ]
+
+        if( nrow(LSdata.flux)==0 & nrow(LSdata.amount)==0 ){
+          net.list[[k]] = list()
+          name = c(name, paste0(sender,"_to_", receiver))
+          k = k+1
+          next
+        }
+
+        if( nrow(LSdata.flux)>0 & nrow(LSdata.amount)>0 ){
+          LSdata.df = rbind(LSdata.flux, LSdata.amount)
+        }else if( nrow(LSdata.flux)>0 ){
+          LSdata.df = LSdata.flux
+        }else if( nrow(LSdata.amount)>0 ){
+          LSdata.df = LSdata.amount
+        }
+
+        LSdata.df$LS.value = LSdata.df$LS.value_s - 0
+        LSdata.df = LSdata.df[ , c("LS", "LS.value")]
+
+        LSdata.df <- LSdata.df[ LSdata.df$LS.value >= cutoff_value[1] , ] # nrow can be 0
+
+        if( nrow(LSdata.df)==0 ){
+          net.list[[k]] = list()
+          name = c(name, paste0(S.organ, "_", sender,"_to_", receiver))
+          k = k+1
+          next
+        }
+
+        # expression data for the R, TF, T in the receiver group
+        DGdata <- data.frame(DG = rownames(object@DGdata[[con.layer]][[R.organ]]),
+                             Value = object@DGdata[[con.layer]][[R.organ]][ , receiver])
+        DGdata.r <- DGdata[ DGdata$Value >= cutoff_value[2] , ]
+
+        if( nrow(DGdata.r)==0 ){
+          net.list[[k]] = list()
+          name = c(name, paste0(S.organ, "_", sender,"_to_", receiver))
+          k = k+1
+          next
+        }
+
+        colnames(DGdata.r) = c("Receptor", "Receptor.value")
+
+        # filter the net0
+        net.filtered <- object@net0
+        net.filtered$Sender.group <- sender
+        net.filtered$Receiver.group <- receiver
+        net.filtered <- net.filtered[ net.filtered$LS %in% LSdata.df$LS &
+                                        net.filtered$Receptor %in% DGdata.r$Receptor , ]
+        # combine net.filtered and the data
+        net.filtered <- left_join(net.filtered, LSdata.df, by = join_by(LS), relationship = "many-to-many")
+        net.filtered <- left_join(net.filtered, DGdata.r, by = join_by(Receptor), relationship = "many-to-many")
+
+        # add the data frame to the object
+        net.filtered = net.filtered[!duplicated(net.filtered), ]
+        net.list[[k]] = net.filtered
+        name = c(name, paste0(S.organ, "_", sender,"_to_", receiver))
+        k = k+1
+      }
+    }
+  }
+
+  names(net.list) <- name
+  return(net.list)
+}
+object <- OC
+cutoff_value <- c(-100, -100, -100, -100)
+single.condition <- TRUE
+
+# "FALSE" is designed mainly for the CAOC
+if(isTRUE(single.condition)){
+con.layer = 1
+}else{
+con.layer = 2
+}
+
+object@net[[con.layer]][[1]] = custom_filter_OCnet0_onedir(object, cutoff_value = cutoff_value,
+                                                    dir = "forward", single.condition = single.condition)
+object@net[[con.layer]][[2]] = custom_filter_OCnet0_onedir(object, cutoff_value = cutoff_value,
+                                                    dir = "backward", single.condition = single.condition)
+object@net[[con.layer]][[3]] = custom_filter_OCnet0_onedir(object, cutoff_value = cutoff_value,
+                                                    dir = "self_organ1", single.condition = single.condition)
+object@net[[con.layer]][[4]] = custom_filter_OCnet0_onedir(object, cutoff_value = cutoff_value,
+                                                    dir = "self_organ2", single.condition = single.condition)
+names(object@net[[con.layer]]) <- c("forward", "backward", "self_organ1", "self_organ2")
+
+OC <- object
+custom_cal_singlechat_prob <- function(object, df, K = 0.5, N = 2,
+                                dir = NULL){
+
+  # check input 'dir'
+  if( dir!="forward" & dir!="backward" & dir!="self_organ1" & dir!="self_organ2"){
+    stop("The input 'dir' should be 'forward', 'backward', 'self_organ1', or 'self_organ2'.")
+  }
+
+  # define hill function
+  hill <- function(x,K,N){
+    return(x^N/(x^N+K^N))
+  }
+
+  # calculate the LS-receptor signaling probability
+  x = df$LS.value
+  x[x<=0] = 0
+
+  P1 <- hill(x*df$Receptor.value, K, N)
+
+  df$chatP_layer1 <- P1
+  df$chatP <- P1
+
+  return(df)
+}
+
+
+object <- OC
+K = 0.5
+N = 2
+single.condition = TRUE
+
+  # "FALSE" is designed mainly for the CAOC
+  if(isTRUE(single.condition)){
+    con.layer = 1
+  }else{
+    con.layer = 2
+  }
+
+  if(length(object@net[[con.layer]]$forward)>0){
+    for (i in 1:length(object@net[[con.layer]]$forward)) {
+      if( !is.null(dim(object@net[[con.layer]]$forward[[i]])) & nrow(object@net[[con.layer]]$forward[[i]])>0 ){
+        object@net[[con.layer]]$forward[[i]] <- custom_cal_singlechat_prob(object, object@net[[con.layer]]$forward[[i]],K,N,dir="forward")
+      }
+    }
+  }
+
+  if(length(object@net[[con.layer]]$backward)>0){
+    for (i in 1:length(object@net[[con.layer]]$backward)) {
+      if( !is.null(dim(object@net[[con.layer]]$backward[[i]])) & nrow(object@net[[con.layer]]$backward[[i]])>0 ){
+        object@net[[con.layer]]$backward[[i]] <- custom_cal_singlechat_prob(object, object@net[[con.layer]]$backward[[i]],K,N,dir="backward")
+      }
+    }
+  }
+
+  if(length(object@net[[con.layer]]$self_organ1)>0){
+    for (i in 1:length(object@net[[con.layer]]$self_organ1)) {
+      if( !is.null(dim(object@net[[con.layer]]$self_organ1[[i]])) & nrow(object@net[[con.layer]]$self_organ1[[i]])>0 ){
+        object@net[[con.layer]]$self_organ1[[i]] <- custom_cal_singlechat_prob(object, object@net[[con.layer]]$self_organ1[[i]],K,N,dir="self_organ1")
+      }
+    }
+  }
+
+  if(length(object@net[[con.layer]]$self_organ2)>0){
+    for (i in 1:length(object@net[[con.layer]]$self_organ2)) {
+      if( !is.null(dim(object@net[[con.layer]]$self_organ2[[i]])) & nrow(object@net[[con.layer]]$self_organ2[[i]])>0 ){
+        object@net[[con.layer]]$self_organ2[[i]] <- custom_cal_singlechat_prob(object, object@net[[con.layer]]$self_organ2[[i]],K,N,dir="self_organ2")
+      }
+    }
+  }
+
+OC <- object
+if(is.null(result)){
+    result <- rbind(OC@net[[1]]$forward[[paste0(senderOrgan,'_to_',receiverOrgan)]], OC@net[[1]]$backward[[paste0(receiverOrgan,'_to_',senderOrgan)]])
+    next
+}
+result <- rbind(result,OC@net[[1]]$forward[[paste0(senderOrgan,'_to_',receiverOrgan)]])
+result <- rbind(result, OC@net[[1]]$backward[[paste0(receiverOrgan,'_to_',senderOrgan)]])
+}
+}
+```
+
+```{r}
+write.csv(result, file="./ocResult.csv",row.names=TRUE)
+```

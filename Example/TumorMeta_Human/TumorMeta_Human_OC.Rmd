@@ -9,15 +9,6 @@ Visualize the data and perform OrganChat analysis between two “pseudo-organs�
 
 The original data comes from the following paper: Sun, C., Wang, A., Zhou, Y. et al. Spatially resolved multi-omics highlights cell-specific metabolic remodeling and interactions in gastric cancer. Nat Commun 14, 2692 (2023). https://doi.org/10.1038/s41467-023-38360-5.
 
-**Changes in v2** (current OrganChat workflow; the original `TumorMeta_Sun_2023_OC.Rmd` is unchanged):
-
-* OrganChatDB and the metabolite dictionary come from the package (`OrganChatDB <- OrganChatDB_human`); `DB.path` and `Dictionary.path` are no longer needed.
-* `cal_netchat_bootstrap()` now gets the same `K = 0.1, N = 1` as `cal_netchat_prob()` (before, it used its defaults 0.5 and 2), `R = 1000` instead of 5 (with 5 replicates the smallest p-value is 1/6), and `seed = 1` for reproducible results. It adds the eCDF p-values (`ecdf.pval`, `ecdf.pval.adj`) and stability columns to every pathway; nothing is filtered (`sd_cutoff = Inf`, `pval_cutoff = NULL`).
-* The single-spot metabolite data (MSI) are passed to the bootstrap (`scMeta.list`), so metabolite LS are scored at spot resolution rather than as one value per cluster. Set `use.scMeta <- FALSE` to use the cluster-level values only.
-* New sections: table of all tested pathways with p-values, LS-receptor pairs (`OC_LSR_prob()`), network roles (`OC_net_centrality()`), cell-type-specific pathways (`OC_celltype_specificity()`, reusing the bootstrap replicates).
-* `OC@net$Condition1` is written `OC@net[[1]]` (same object).
-* `components_rosediagram()` runs only with ggplot2 ≥ 3.5.0.
-
 
 ```{r}
 library(OrganChat)   # also attaches Seurat, readr, dplyr, forcats, ggalluvial
@@ -30,8 +21,8 @@ library(ggplot2)
 # Preparation
 
 ```{r}
-data.path = "~/Research_2025/OrganChat_v3/Nature_submission/Zenodo/TumorMeta_Sun_2023/"     # your path to the data
-output.dir = "~/Research_2025/OrganChat_v3/Nature_submission/Zenodo/TumorMeta_Sun_2023/"    # your path to the ouput folder
+data.path = "your.data.path"     # your path to the data
+output.dir = "your.output.dir"    # your path to the ouput folder
 
 # parameters of the communication probability and the bootstrap
 K = 0.1

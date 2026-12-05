@@ -9,7 +9,7 @@ Data processing includes: (1) down sampling; (2) human gene conversion for flux 
 
 The raw and processed liver, skin and adipose scRNA-seq data is deposited at Gene Expression Omnibus (GEO): GSE317326 (https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE317326). The dataset will be publicly available upon publication.
 
-The required data to run the analysis can be downloaded from: https://doi.org/10.5281/zenodo.19042679.
+The required data to run the analysis can be downloaded from: https://doi.org/10.5281/zenodo.19042678.
 
 * The metabolite dictionary (`OrganChatDB_hmdb_dictionary`) and `METAFlux_lookup` come with the OrganChat package.
 

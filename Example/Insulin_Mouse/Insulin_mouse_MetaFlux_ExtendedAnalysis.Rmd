@@ -13,7 +13,7 @@ library(OrganChat)
 library(METAFlux)
 ```
 
-Please set your paths below. On Windows, use the full path (e.g. "C:/Users/<name>/OneDrive/Documents/..."): "~" points to "C:/Users/<name>/Documents".
+Please set your paths below. 
 ```{r}
 data.path = "your.data.path" 
 save.output = TRUE                                                                                            
@@ -29,7 +29,7 @@ dim(METAFlux_lookup)
 
 # Data preparation
 
-Load the Seurat object (genes converted to human gene symbols, see MultiOrgan_Mouse_UCI_DataProcessingMetaboliteAnalysis)
+Load the Seurat object
 ```{r}
 organ.list = c("Liver", "Skin", "Adipose")
 condition.list = c("old", "young")
